@@ -11,6 +11,7 @@ import { logActivity } from '@/lib/activity'
 import { advanceByCycle, type BillingCycle } from '@/lib/dates'
 import { checkUploadFile, type CheckedFile } from '@/lib/upload-file'
 import { registerPayment } from '@/server/quotes/payment'
+import { deleteQuote } from '@/server/quotes/delete'
 import { createRenewalQuote } from '@/server/quotes/renewal'
 import { uploadQuote } from '@/server/quotes/upload'
 import { syncService } from '@/server/gcal-sync'
@@ -79,6 +80,25 @@ export async function cancelQuoteAction(
   revalidatePath(`/quotes/${id}`)
   revalidatePath('/services')
   return { ok: true }
+}
+
+/** 永久刪除報價單。規則見 src/server/quotes/delete.ts；成功後回到報價單列表 */
+export async function deleteQuoteAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const email = await requireUser()
+  const id = read(formData, 'id')
+
+  const result = await deleteQuote(id, email)
+  if (!result.ok) return { error: result.error, violationType: result.violationType }
+
+  revalidatePath('/quotes')
+  revalidatePath('/services')
+  revalidatePath('/invoices')
+  if (result.siteId) revalidatePath(`/sites/${result.siteId}`)
+  if (result.projectId) revalidatePath(`/projects/${result.projectId}`)
+  redirect('/quotes')
 }
 
 /** 客戶回覆同意。只改狀態，續約推進另外按「標記已續約」 */

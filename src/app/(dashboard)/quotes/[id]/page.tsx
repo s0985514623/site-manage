@@ -26,6 +26,7 @@ import { QUOTE_STATUS_LABEL, SERVICE_TYPE_LABEL } from '@/lib/labels'
 import { formatMoney } from '@/lib/money'
 import {
   cancelQuoteAction,
+  deleteQuoteAction,
   markAccepted,
   registerPaymentAction,
   markQuoteRenewed,
@@ -39,6 +40,7 @@ import {
 } from '@/server/actions/attachments'
 import { clearInvoiceAction, recordInvoiceAction } from '@/server/actions/invoices'
 import { suggestInvoiceNo } from '@/server/invoices'
+import { isQuoteDeletable } from '@/server/quotes/delete'
 import { quoteRecipients } from '@/server/queries'
 import { displayInvoiceNo } from '@/lib/invoice'
 
@@ -125,6 +127,8 @@ export default async function QuoteDetailPage({
     quote.status === 'cancelled' ||
     quote.status === 'rejected' ||
     quote.status === 'expired'
+
+  const deletable = isQuoteDeletable(quote)
 
   const suggestedInvoiceNo =
     !quote.invoicedOn && (quote.paidOn || quote.status === 'sent' || quote.status === 'accepted')
@@ -720,6 +724,23 @@ export default async function QuoteDetailPage({
         </Card>
       )}
 
+      {deletable && (
+        <Card
+          title="刪除"
+          description="永久刪除這張報價單，連同明細、PDF、附件與提醒紀錄，無法復原。涵蓋的續約項目會放回待處理，排程會重新擬草稿"
+        >
+          <div className="p-5">
+            <ConfirmForm
+              action={deleteQuoteAction}
+              label="刪除這張報價單"
+              confirmLabel="確定永久刪除"
+              message={`報價單 ${quote.quoteNo} 會被永久刪除，無法復原。`}
+            >
+              <input type="hidden" name="id" value={quote.id} />
+            </ConfirmForm>
+          </div>
+        </Card>
+      )}
     </div>
   )
 }
