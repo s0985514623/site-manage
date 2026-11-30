@@ -2,17 +2,18 @@
 
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
-import { eq, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm'
 
 import { requireUser } from '@/auth'
 import { db } from '@/db'
-import { quotes, services } from '@/db/schema'
+import { activityLogs, quotes, services } from '@/db/schema'
 import { logActivity } from '@/lib/activity'
 import { advanceByCycle, type BillingCycle } from '@/lib/dates'
 import { checkUploadFile, type CheckedFile } from '@/lib/upload-file'
 import { registerPayment } from '@/server/quotes/payment'
 import { createRenewalQuote } from '@/server/quotes/renewal'
 import { uploadQuote } from '@/server/quotes/upload'
+import { syncService } from '@/server/gcal-sync'
 import { cancelQuote, sendQuoteToClient } from '@/server/send-quote'
 import { type ActionState } from './helpers'
 
@@ -187,7 +188,113 @@ export async function markQuoteRenewed(
 
   await logActivity(email, 'quote.renewed', 'quote', id, { advanced })
 
+  // 到期日變了，日曆事件要跟著移動
+  for (const service of covered) await syncService(service.id)
+
   revalidatePath(`/quotes/${id}`)
+  revalidatePath('/services')
+  revalidatePath('/')
+  return { ok: true }
+}
+
+/**
+ * 上傳報價單的「標記已續約」。
+ *
+ * 上傳的 PDF 沒有明細，系統不知道它涵蓋哪些項目，所以由管理者在報價單頁
+ * 勾選這個網站要推進的項目。每個項目各自依自己的計費週期推進，與
+ * markQuoteRenewed 相同。一張單只能標記一次（以稽核紀錄 quote.renewed 判斷），
+ * 避免重複按下把到期日推進兩個週期。
+ */
+export async function markUploadedQuoteRenewed(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const email = await requireUser()
+  const id = read(formData, 'id')
+  const serviceIds = formData
+    .getAll('serviceId')
+    .filter((v): v is string => typeof v === 'string' && v.length > 0)
+  if (serviceIds.length === 0) return { error: '請至少勾選一個要續約的項目' }
+
+  const advanced: { identifier: string; from: string; to: string }[] = []
+
+  const result = await db.transaction(async (tx) => {
+    // 鎖住報價單，連點兩次時第二次會等第一次完成後看到稽核紀錄而停下
+    const [quote] = await tx
+      .select({ source: quotes.source, siteId: quotes.siteId, status: quotes.status })
+      .from(quotes)
+      .where(eq(quotes.id, id))
+      .for('update')
+    if (!quote) return '找不到這張報價單'
+    if (quote.source !== 'uploaded') return '這張報價單不是上傳的，請用一般的「標記已續約」'
+    if (!quote.siteId) return '這張報價單沒有綁網站，沒有可推進的項目'
+    if (quote.status !== 'sent' && quote.status !== 'accepted') {
+      return '只有已寄出或客戶已同意的報價單可以標記已續約'
+    }
+
+    const done = await tx.query.activityLogs.findFirst({
+      where: and(
+        eq(activityLogs.action, 'quote.renewed'),
+        eq(activityLogs.entityId, id),
+      ),
+      columns: { id: true },
+    })
+    if (done) return '這張報價單已經標記過續約了'
+
+    const picked = await tx.query.services.findMany({
+      where: and(
+        inArray(services.id, serviceIds),
+        eq(services.siteId, quote.siteId),
+        eq(services.isOurs, true),
+        ne(services.status, 'cancelled'),
+        or(isNull(services.currentQuoteId), eq(services.currentQuoteId, id)),
+      ),
+    })
+    if (picked.length !== serviceIds.length) {
+      return '有項目已被其他報價單涵蓋或已停用，請重新整理頁面後再選'
+    }
+
+    for (const service of picked) {
+      const next = advanceByCycle(service.expiresAt, service.billingCycle as BillingCycle)
+      advanced.push({ identifier: service.identifier, from: service.expiresAt, to: next })
+      await tx
+        .update(services)
+        .set({
+          expiresAt: next,
+          startedAt: service.expiresAt,
+          status: 'active',
+          renewalState: 'upcoming',
+          currentQuoteId: null,
+          updatedAt: new Date(),
+        })
+        .where(eq(services.id, service.id))
+    }
+    await tx
+      .update(quotes)
+      .set({
+        status: 'accepted',
+        acceptedAt: sql`coalesce(${quotes.acceptedAt}, ${new Date().toISOString()}::timestamptz)`,
+        updatedAt: new Date(),
+      })
+      .where(eq(quotes.id, id))
+    // 稽核紀錄同時是「已標記過」的旗標，必須跟推進寫在同一個交易
+    await tx.insert(activityLogs).values({
+      actor: email,
+      action: 'quote.renewed',
+      entityType: 'quote',
+      entityId: id,
+      detail: { advanced, uploaded: true },
+    })
+    return { siteId: quote.siteId, ids: picked.map((s) => s.id) }
+  })
+
+  if (typeof result === 'string') return { error: result }
+
+  // 到期日變了，日曆事件要跟著移動
+  for (const serviceId of result.ids) await syncService(serviceId)
+
+  revalidatePath(`/quotes/${id}`)
+  revalidatePath(`/sites/${result.siteId}`)
   revalidatePath('/services')
   revalidatePath('/')
   return { ok: true }

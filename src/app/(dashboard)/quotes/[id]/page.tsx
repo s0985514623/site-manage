@@ -1,6 +1,6 @@
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
-import { asc, desc, eq } from 'drizzle-orm'
+import { and, asc, desc, eq, isNull, ne, or } from 'drizzle-orm'
 
 import { ActionForm, ConfirmForm, Disclosure } from '@/components/action-form'
 import {
@@ -19,16 +19,17 @@ import {
   Th,
 } from '@/components/ui'
 import { db } from '@/db'
-import { quoteAttachments, quoteItems, quotes } from '@/db/schema'
-import { formatPeriod, formatTw, today } from '@/lib/dates'
+import { activityLogs, quoteAttachments, quoteItems, quotes, services } from '@/db/schema'
+import { advanceByCycle, formatPeriod, formatTw, today, type BillingCycle } from '@/lib/dates'
 import { features } from '@/lib/env'
-import { QUOTE_STATUS_LABEL } from '@/lib/labels'
+import { QUOTE_STATUS_LABEL, SERVICE_TYPE_LABEL } from '@/lib/labels'
 import { formatMoney } from '@/lib/money'
 import {
   cancelQuoteAction,
   markAccepted,
   registerPaymentAction,
   markQuoteRenewed,
+  markUploadedQuoteRenewed,
   markRejected,
   sendQuote,
 } from '@/server/actions/quotes'
@@ -121,6 +122,30 @@ export default async function QuoteDetailPage({
     quote.status === 'cancelled' ||
     quote.status === 'rejected' ||
     quote.status === 'expired'
+
+  // 上傳的報價單沒有明細：標記已續約時改由管理者勾選這個網站要推進的項目
+  const canRenewUploaded =
+    uploaded && quote.siteId !== null && (quote.status === 'sent' || quote.status === 'accepted')
+  const uploadedRenewed = canRenewUploaded
+    ? Boolean(
+        await db.query.activityLogs.findFirst({
+          where: and(eq(activityLogs.action, 'quote.renewed'), eq(activityLogs.entityId, quote.id)),
+          columns: { id: true },
+        }),
+      )
+    : false
+  const renewCandidates =
+    canRenewUploaded && !uploadedRenewed
+      ? await db.query.services.findMany({
+          where: and(
+            eq(services.siteId, quote.siteId!),
+            eq(services.isOurs, true),
+            ne(services.status, 'cancelled'),
+            or(isNull(services.currentQuoteId), eq(services.currentQuoteId, quote.id)),
+          ),
+          orderBy: [asc(services.expiresAt)],
+        })
+      : []
 
   return (
     <div className="space-y-6">
@@ -569,6 +594,41 @@ export default async function QuoteDetailPage({
                     個項目會各自依自己的計費週期推進到期日，並重置續約狀態。
                   </p>
                 </ActionForm>
+              </div>
+            )}
+
+            {canRenewUploaded && (
+              <div className="border-t border-border pt-5">
+                {uploadedRenewed ? (
+                  <p className="text-sm text-muted">
+                    <Badge tone="safe">已標記續約</Badge>{' '}
+                    項目到期日已推進。之後要調整請到網站頁逐項修改。
+                  </p>
+                ) : renewCandidates.length === 0 ? (
+                  <p className="text-sm text-muted">
+                    這個網站沒有可推進的項目（我方代管、未被其他報價單涵蓋）。
+                  </p>
+                ) : (
+                  <Disclosure label="標記已續約">
+                    <ActionForm action={markUploadedQuoteRenewed} submitLabel="標記已續約">
+                      <input type="hidden" name="id" value={quote.id} />
+                      <p className="text-sm text-muted">
+                        上傳的報價單沒有明細，請勾選這張單涵蓋的項目。勾到的會各自依計費週期推進到期日，並重置續約狀態。只能標記一次。
+                      </p>
+                      <div className="mt-4 space-y-3">
+                        {renewCandidates.map((s) => (
+                          <Checkbox
+                            key={s.id}
+                            name="serviceId"
+                            value={s.id}
+                            label={`${s.identifier}（${SERVICE_TYPE_LABEL[s.type]}）`}
+                            hint={`${formatTw(s.expiresAt)} → ${formatTw(advanceByCycle(s.expiresAt, s.billingCycle as BillingCycle))}`}
+                          />
+                        ))}
+                      </div>
+                    </ActionForm>
+                  </Disclosure>
+                )}
               </div>
             )}
 
