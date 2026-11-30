@@ -150,6 +150,7 @@ export const notifyKindEnum = pgEnum('notify_kind', [
   'payment_followup', // 未收款追蹤
   'weekly_report', // 每週週報
   'quote_draft', // 手動寄送模式下的草稿純通知
+  'invoice_blank', // 單月第一個週一：提醒上傳上一期空白未使用發票號碼
 ])
 
 /** LINE 快速新增專案的逐步問答進度 */
@@ -301,12 +302,17 @@ export const quotes = pgTable(
     /** 收款日（不可晚於今天）與實收金額（> 0）。有值 = 已收款 */
     paidOn: day('paid_on'),
     paidAmount: money('paid_amount'),
+    /** 發票開立日與號碼（AB12345678，字軌 2 碼 + 8 位數）。開立日有值 = 已開發票 */
+    invoicedOn: day('invoiced_on'),
+    invoiceNo: text('invoice_no'),
 
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [
     uniqueIndex('quotes_quote_no_key').on(t.quoteNo),
+    // 不設唯一：字軌每年會重複配發，唯一性改在程式裡以「同一期」判斷
+    index('quotes_invoice_no_idx').on(t.invoiceNo),
     index('quotes_client_idx').on(t.clientId),
     index('quotes_site_idx').on(t.siteId),
     index('quotes_status_idx').on(t.status),
@@ -886,6 +892,33 @@ export const activityLogs = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index('activity_logs_created_idx').on(t.createdAt)],
+)
+
+/* ------------------------------------------------------------------ */
+/* 發票字軌（每期向國稅局配號的號碼區間）                                     */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 一期 = 兩個月（1–2、3–4 … 11–12 月），periodStart 為該期第一天（單月 1 日）。
+ * 一期可以有多段字軌。號碼存整數（8 位數，不足補 0 顯示），方便算出
+ * 「空白未使用」的區間：字軌範圍扣掉 quotes.invoice_no 已用掉的號碼。
+ */
+export const invoiceTracks = pgTable(
+  'invoice_tracks',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    periodStart: day('period_start').notNull(),
+    /** 字軌英文，2 碼大寫 */
+    prefix: text('prefix').notNull(),
+    startNo: integer('start_no').notNull(),
+    endNo: integer('end_no').notNull(),
+    note: text('note'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index('invoice_tracks_period_idx').on(t.periodStart),
+    check('invoice_tracks_range', sql`${t.endNo} >= ${t.startNo}`),
+  ],
 )
 
 /* ------------------------------------------------------------------ */

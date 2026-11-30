@@ -34,7 +34,12 @@ export async function buildWeeklyReport(on: string = today()): Promise<string[]>
       .where(and(eq(services.status, 'active'), between(services.expiresAt, start, end)))
       .orderBy(asc(services.expiresAt)),
     db
-      .select({ quoteNo: quotes.quoteNo, status: quotes.status, paidOn: quotes.paidOn })
+      .select({
+        quoteNo: quotes.quoteNo,
+        status: quotes.status,
+        paidOn: quotes.paidOn,
+        invoicedOn: quotes.invoicedOn,
+      })
       .from(quotes)
       .where(inArray(quotes.status, ['pending_approval', 'sent', 'accepted']))
       .orderBy(desc(quotes.quoteNo)),
@@ -67,6 +72,8 @@ export async function buildWeeklyReport(on: string = today()): Promise<string[]>
   if (pending.length) lines.push(`待確認報價：${list(pending, (q) => q.quoteNo)}`)
   if (unanswered.length) lines.push(`未回覆報價：${list(unanswered, (q) => q.quoteNo)}`)
   if (unpaid.length) lines.push(`未收款報價：${list(unpaid, (q) => q.quoteNo)}`)
+  const uninvoiced = quoteRows.filter((q) => q.paidOn && !q.invoicedOn)
+  if (uninvoiced.length) lines.push(`已收款未開發票：${list(uninvoiced, (q) => q.quoteNo)}`)
 
   if (projectRows.length) lines.push(`專案截止：${list(projectRows, (p) => `${p.name} ${shortDate(p.dueDate!)}`)}`)
   const ranges = milestoneRows.filter((m) => m.startOn)

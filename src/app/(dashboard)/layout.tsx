@@ -9,6 +9,7 @@ const NAV = [
   { href: '/clients', label: '客戶' },
   { href: '/projects', label: '專案' },
   { href: '/quotes', label: '報價單' },
+  { href: '/invoices', label: '發票' },
   { href: '/settings', label: '設定' },
 ] as const
 

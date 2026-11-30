@@ -34,6 +34,9 @@ function isQuoteStatus(v: unknown): v is QuoteStatus {
   return typeof v === 'string' && v in STATUS_TONE
 }
 
+/** 篩選：報價狀態，或「已收款未開發票」 */
+type Filter = QuoteStatus | 'uninvoiced'
+
 function FilterLink({
   label,
   status,
@@ -41,14 +44,20 @@ function FilterLink({
   count,
 }: {
   label: string
-  status?: QuoteStatus
-  current?: QuoteStatus
+  status?: Filter
+  current?: Filter
   count: number
 }) {
   const active = status === current
   return (
     <Link
-      href={status ? `/quotes?status=${status}` : '/quotes'}
+      href={
+        status === 'uninvoiced'
+          ? '/quotes?invoice=pending'
+          : status
+            ? `/quotes?status=${status}`
+            : '/quotes'
+      }
       className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-sm ${
         active ? 'bg-accent text-white' : 'text-muted hover:bg-surface-muted hover:text-foreground'
       }`}
@@ -61,9 +70,19 @@ function FilterLink({
 
 export default async function QuotesPage({ searchParams }: PageProps<'/quotes'>) {
   const sp = await searchParams
-  const status = isQuoteStatus(sp.status) ? sp.status : undefined
+  const status: Filter | undefined =
+    sp.invoice === 'pending' ? 'uninvoiced' : isQuoteStatus(sp.status) ? sp.status : undefined
   const [allRows, config] = await Promise.all([listQuotes(), getSettings()])
-  const rows = status ? allRows.filter((r) => r.status === status) : allRows
+  const isUninvoiced = (r: (typeof allRows)[number]) => Boolean(r.paidOn) && !r.invoicedOn
+  const uninvoicedCount = allRows.filter(isUninvoiced).length
+  const rows =
+    status === 'uninvoiced'
+      ? allRows.filter(isUninvoiced)
+      : status
+        ? allRows.filter((r) => r.status === status)
+        : allRows
+  const filterLabel =
+    status === 'uninvoiced' ? '已收款未開發票' : status ? QUOTE_STATUS_LABEL[status] : ''
   const counts = allRows.reduce<Partial<Record<QuoteStatus, number>>>((acc, r) => {
     acc[r.status] = (acc[r.status] ?? 0) + 1
     return acc
@@ -89,11 +108,17 @@ export default async function QuotesPage({ searchParams }: PageProps<'/quotes'>)
                 count={counts[value] ?? 0}
               />
             ))}
+            <FilterLink
+              label="已收款未開發票"
+              status="uninvoiced"
+              current={status}
+              count={uninvoicedCount}
+            />
           </div>
         )}
 
         {allRows.length > 0 && rows.length === 0 ? (
-          <EmptyState title={`沒有「${status ? QUOTE_STATUS_LABEL[status] : ''}」的報價單`} />
+          <EmptyState title={`沒有「${filterLabel}」的報價單`} />
         ) : rows.length === 0 ? (
           <EmptyState
             title="還沒有報價單"
@@ -132,9 +157,12 @@ export default async function QuotesPage({ searchParams }: PageProps<'/quotes'>)
                     {formatMoney(row.total, row.currency)}
                   </Td>
                   <Td>
-                    <Badge tone={STATUS_TONE[row.status]}>
-                      {QUOTE_STATUS_LABEL[row.status]}
-                    </Badge>
+                    <span className="flex flex-wrap gap-1">
+                      <Badge tone={STATUS_TONE[row.status]}>
+                        {QUOTE_STATUS_LABEL[row.status]}
+                      </Badge>
+                      {isUninvoiced(row) && <Badge tone="warning">未開發票</Badge>}
+                    </span>
                   </Td>
                   <Td align="right">
                     <Link

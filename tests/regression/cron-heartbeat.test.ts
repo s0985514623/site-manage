@@ -15,6 +15,7 @@ const ALL: CronName[] = [
   'detect',
   'uptime',
   'mail-check',
+  'invoice-blank',
 ]
 
 describe('所有排程都送心跳', () => {

@@ -43,6 +43,7 @@ export const BUILTIN_JOBS = [
   'weekly-report',
   'uptime',
   'mail-check',
+  'invoice-blank',
 ] as const
 export type BuiltinJob = (typeof BUILTIN_JOBS)[number]
 
@@ -56,6 +57,7 @@ export const BUILTIN_JOB_LABEL: Record<BuiltinJob, string> = {
   'weekly-report': 'LINE 每週週報',
   uptime: '網站存活監控',
   'mail-check': '企業信箱檢查',
+  'invoice-blank': '空白發票上傳提醒',
 }
 
 export const HTTP_METHODS = ['GET', 'POST'] as const

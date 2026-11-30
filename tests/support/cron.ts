@@ -12,6 +12,7 @@ const ROUTES = {
   detect: () => import('@/app/api/cron/detect/route'),
   uptime: () => import('@/app/api/cron/uptime/route'),
   'mail-check': () => import('@/app/api/cron/mail-check/route'),
+  'invoice-blank': () => import('@/app/api/cron/invoice-blank/route'),
 } as const
 
 export type CronName = keyof typeof ROUTES

@@ -121,6 +121,8 @@ export async function listQuotes() {
       siteId: sites.id,
       projectId: quotes.projectId,
       projectName: projects.name,
+      paidOn: quotes.paidOn,
+      invoicedOn: quotes.invoicedOn,
     })
     .from(quotes)
     .innerJoin(clients, eq(quotes.clientId, clients.id))
