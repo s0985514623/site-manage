@@ -24,7 +24,6 @@ import { db } from '@/db'
 import { plans, quotes, services, sites, type Plan } from '@/db/schema'
 import { CYCLE_LABEL, advanceByCycle, daysUntil, formatTw, type BillingCycle } from '@/lib/dates'
 import {
-  QUOTE_STATUS_LABEL,
   RENEWAL_STATE_LABEL,
   SERVICE_TYPE_ICON,
   SERVICE_TYPE_LABEL,
@@ -46,6 +45,7 @@ import { CredentialReveal } from '@/components/credential-reveal'
 import { MailCheckCard } from '@/components/mail-check-card'
 import { RenewalQuoteButton } from '@/components/renewal-quote-button'
 import { getSiteDetail } from '@/server/queries'
+import { displayQuoteStatus, QUOTE_DISPLAY_LABEL } from '@/lib/quote-display'
 import { asc, desc } from 'drizzle-orm'
 
 export const dynamic = 'force-dynamic'
@@ -696,7 +696,7 @@ export default async function SiteDetailPage({
                     {formatMoney(q.total, q.currency)}
                   </Td>
                   <Td>
-                    <Badge>{QUOTE_STATUS_LABEL[q.status]}</Badge>
+                    <Badge>{QUOTE_DISPLAY_LABEL[displayQuoteStatus(q)]}</Badge>
                   </Td>
                 </tr>
               ))}

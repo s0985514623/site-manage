@@ -22,7 +22,7 @@ import { db } from '@/db'
 import { activityLogs, quoteAttachments, quoteItems, quotes, services } from '@/db/schema'
 import { advanceByCycle, formatPeriod, formatTw, today, type BillingCycle } from '@/lib/dates'
 import { features } from '@/lib/env'
-import { QUOTE_STATUS_LABEL, SERVICE_TYPE_LABEL } from '@/lib/labels'
+import { SERVICE_TYPE_LABEL } from '@/lib/labels'
 import { formatMoney } from '@/lib/money'
 import {
   cancelQuoteAction,
@@ -43,18 +43,9 @@ import { suggestInvoiceNo } from '@/server/invoices'
 import { isQuoteDeletable } from '@/server/quotes/delete'
 import { quoteRecipients } from '@/server/queries'
 import { displayInvoiceNo } from '@/lib/invoice'
+import { displayQuoteStatus, QUOTE_DISPLAY_LABEL, QUOTE_DISPLAY_TONE } from '@/lib/quote-display'
 
 export const dynamic = 'force-dynamic'
-
-const STATUS_TONE = {
-  draft: 'neutral',
-  pending_approval: 'warning',
-  sent: 'accent',
-  accepted: 'safe',
-  rejected: 'overdue',
-  cancelled: 'neutral',
-  expired: 'overdue',
-} as const
 
 async function getQuote(id: string) {
   return db.query.quotes.findFirst({
@@ -166,8 +157,8 @@ export default async function QuoteDetailPage({
         back={{ href: '/quotes', label: '報價單列表' }}
         description={
           <span className="flex flex-wrap items-center gap-2">
-            <Badge tone={STATUS_TONE[quote.status]}>
-              {QUOTE_STATUS_LABEL[quote.status]}
+            <Badge tone={QUOTE_DISPLAY_TONE[displayQuoteStatus(quote)]}>
+              {QUOTE_DISPLAY_LABEL[displayQuoteStatus(quote)]}
             </Badge>
             <Link
               href={`/clients/${quote.clientId}`}

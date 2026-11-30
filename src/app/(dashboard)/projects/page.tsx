@@ -9,6 +9,8 @@ import { CATEGORY_LABEL, listProjects, STATUS_LABEL } from '@/server/projects/pr
 import { ProjectFields, STATUS_TONE } from './project-fields'
 
 export const metadata = { title: '專案' }
+
+const ACTIVE_STATUSES: string[] = ['in_progress', 'in_review']
 export const dynamic = 'force-dynamic'
 
 function FilterLink({
@@ -17,10 +19,13 @@ function FilterLink({
   current,
 }: {
   label: string
-  params: { category?: string; status?: string }
-  current: { category?: string; status?: string }
+  params: { category?: string; status?: string; view?: string }
+  current: { category?: string; status?: string; view?: string }
 }) {
-  const active = params.category === current.category && params.status === current.status
+  const active =
+    params.category === current.category &&
+    params.status === current.status &&
+    params.view === current.view
   const query = new URLSearchParams(
     Object.entries(params).filter(([, v]) => v) as [string, string][],
   ).toString()
@@ -41,8 +46,14 @@ export default async function ProjectsPage({ searchParams }: PageProps<'/project
   const filter = {
     category: typeof sp.category === 'string' ? sp.category : undefined,
     status: typeof sp.status === 'string' ? sp.status : undefined,
+    view: sp.view === 'all' ? 'all' : undefined,
   }
-  const [rows, options] = await Promise.all([listProjects(filter), projectFormOptions()])
+  const [listed, options] = await Promise.all([listProjects(filter), projectFormOptions()])
+  // 預設（沒選任何篩選）只看進行中與待驗收；待開始、已完成另外點篩選看
+  const isDefault = !filter.category && !filter.status && !filter.view
+  const rows = isDefault
+    ? listed.filter((r) => ACTIVE_STATUSES.includes(r.status))
+    : listed
 
   return (
     <div className="space-y-6">
@@ -59,7 +70,7 @@ export default async function ProjectsPage({ searchParams }: PageProps<'/project
 
       <Card>
         <div className="flex flex-wrap gap-1 border-b border-border px-4 py-3">
-          <FilterLink label="全部" params={{}} current={filter} />
+          <FilterLink label="進行中與待驗收" params={{}} current={filter} />
           {Object.entries(STATUS_LABEL).map(([value, label]) => (
             <FilterLink key={value} label={label} params={{ status: value }} current={filter} />
           ))}
@@ -67,6 +78,8 @@ export default async function ProjectsPage({ searchParams }: PageProps<'/project
           {Object.entries(CATEGORY_LABEL).map(([value, label]) => (
             <FilterLink key={value} label={label} params={{ category: value }} current={filter} />
           ))}
+          <span className="mx-2 border-l border-border" />
+          <FilterLink label="全部" params={{ view: 'all' }} current={filter} />
         </div>
 
         {rows.length === 0 ? (

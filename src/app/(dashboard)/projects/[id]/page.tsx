@@ -19,7 +19,6 @@ import { UpdateThread } from '@/components/update-thread'
 import { db } from '@/db'
 import { projects, quotes } from '@/db/schema'
 import { formatTw, today } from '@/lib/dates'
-import { QUOTE_STATUS_LABEL } from '@/lib/labels'
 import { formatMoney } from '@/lib/money'
 import {
   addMilestoneAction,
@@ -33,6 +32,7 @@ import {
 import { listMilestones } from '@/server/projects/milestones'
 import { projectFormOptions } from '@/server/projects/options'
 import { CATEGORY_LABEL, handoverRequired, STATUS_LABEL } from '@/server/projects/projects'
+import { displayQuoteStatus, QUOTE_DISPLAY_LABEL } from '@/lib/quote-display'
 import { ProjectFields, STATUS_TONE } from '../project-fields'
 import { HandoverSection } from './handover-section'
 import { ProjectQuoteSection } from './quote-section'
@@ -280,7 +280,7 @@ export default async function ProjectDetailPage({ params }: PageProps<'/projects
                     {formatMoney(q.total, q.currency)}
                   </Td>
                   <Td>
-                    <Badge>{QUOTE_STATUS_LABEL[q.status]}</Badge>
+                    <Badge>{QUOTE_DISPLAY_LABEL[displayQuoteStatus(q)]}</Badge>
                   </Td>
                 </tr>
               ))}

@@ -10,56 +10,71 @@ import {
   Th,
 } from '@/components/ui'
 import { formatTw } from '@/lib/dates'
-import { QUOTE_STATUS_LABEL } from '@/lib/labels'
 import { formatMoney } from '@/lib/money'
+import {
+  displayQuoteStatus,
+  isQuoteSettled,
+  QUOTE_DISPLAY_LABEL,
+  QUOTE_DISPLAY_TONE,
+  type QuoteDisplayStatus,
+} from '@/lib/quote-display'
 import { getSettings } from '@/lib/settings'
 import { listQuotes } from '@/server/queries'
 
 export const metadata = { title: '報價單' }
 export const dynamic = 'force-dynamic'
 
-const STATUS_TONE = {
-  draft: 'neutral',
-  pending_approval: 'warning',
-  sent: 'accent',
-  accepted: 'safe',
-  rejected: 'overdue',
-  cancelled: 'neutral',
-  expired: 'overdue',
-} as const
+/** 篩選列的順序：流程中的狀態在前，已結束的在後 */
+const STATUS_ORDER: QuoteDisplayStatus[] = [
+  'draft',
+  'pending_approval',
+  'sent',
+  'accepted',
+  'completed',
+  'rejected',
+  'cancelled',
+  'expired',
+]
 
-type QuoteStatus = keyof typeof STATUS_TONE
+/**
+ * 篩選：
+ * - open（預設）：未完成 = 不是已完成、也不是已結束（拒絕、取消、逾期）
+ * - 單一顯示狀態（含推導出來的 completed）
+ * - uninvoiced：已收款未開發票；unpaid_invoiced：已開發票未收款
+ * - all：全部
+ */
+type Filter = 'open' | 'all' | QuoteDisplayStatus | 'uninvoiced' | 'unpaid_invoiced'
 
-function isQuoteStatus(v: unknown): v is QuoteStatus {
-  return typeof v === 'string' && v in STATUS_TONE
+const FILTER_HREF: Partial<Record<Filter, string>> = {
+  open: '/quotes',
+  all: '/quotes?view=all',
+  uninvoiced: '/quotes?invoice=pending',
+  unpaid_invoiced: '/quotes?invoice=unpaid',
 }
 
-/** 篩選：報價狀態，或發票相關的兩種 */
-type Filter = QuoteStatus | 'uninvoiced' | 'unpaid_invoiced'
+function hrefOf(filter: Filter): string {
+  return FILTER_HREF[filter] ?? `/quotes?status=${filter}`
+}
+
+function isDisplayStatus(v: unknown): v is QuoteDisplayStatus {
+  return typeof v === 'string' && (STATUS_ORDER as string[]).includes(v)
+}
 
 function FilterLink({
   label,
-  status,
+  filter,
   current,
   count,
 }: {
   label: string
-  status?: Filter
-  current?: Filter
+  filter: Filter
+  current: Filter
   count: number
 }) {
-  const active = status === current
+  const active = filter === current
   return (
     <Link
-      href={
-        status === 'uninvoiced'
-          ? '/quotes?invoice=pending'
-          : status === 'unpaid_invoiced'
-            ? '/quotes?invoice=unpaid'
-            : status
-            ? `/quotes?status=${status}`
-            : '/quotes'
-      }
+      href={hrefOf(filter)}
       className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-sm ${
         active ? 'bg-accent text-white' : 'text-muted hover:bg-surface-muted hover:text-foreground'
       }`}
@@ -72,79 +87,86 @@ function FilterLink({
 
 export default async function QuotesPage({ searchParams }: PageProps<'/quotes'>) {
   const sp = await searchParams
-  const status: Filter | undefined =
-    sp.invoice === 'pending'
-      ? 'uninvoiced'
-      : sp.invoice === 'unpaid'
-        ? 'unpaid_invoiced'
-        : isQuoteStatus(sp.status)
-          ? sp.status
-          : undefined
-  const [allRows, config] = await Promise.all([listQuotes(), getSettings()])
-  const isUninvoiced = (r: (typeof allRows)[number]) => Boolean(r.paidOn) && !r.invoicedOn
-  const uninvoicedCount = allRows.filter(isUninvoiced).length
+  const current: Filter =
+    sp.view === 'all'
+      ? 'all'
+      : sp.invoice === 'pending'
+        ? 'uninvoiced'
+        : sp.invoice === 'unpaid'
+          ? 'unpaid_invoiced'
+          : isDisplayStatus(sp.status)
+            ? sp.status
+            : 'open'
+
+  const [quoteRows, config] = await Promise.all([listQuotes(), getSettings()])
+  const allRows = quoteRows.map((r) => ({ ...r, display: displayQuoteStatus(r) }))
+  type Row = (typeof allRows)[number]
+
+  const isUninvoiced = (r: Row) => Boolean(r.paidOn) && !r.invoicedOn
   // 先開發票再請款：發票已開、還沒收款（已取消等關閉狀態不算）
-  const isUnpaidInvoiced = (r: (typeof allRows)[number]) =>
+  const isUnpaidInvoiced = (r: Row) =>
     Boolean(r.invoicedOn) && !r.paidOn && (r.status === 'sent' || r.status === 'accepted')
-  const unpaidInvoicedCount = allRows.filter(isUnpaidInvoiced).length
-  const rows =
-    status === 'uninvoiced'
-      ? allRows.filter(isUninvoiced)
-      : status === 'unpaid_invoiced'
-        ? allRows.filter(isUnpaidInvoiced)
-        : status
-        ? allRows.filter((r) => r.status === status)
-        : allRows
-  const filterLabel =
-    status === 'uninvoiced'
-      ? '已收款未開發票'
-      : status === 'unpaid_invoiced'
-        ? '已開發票未收款'
-        : status
-          ? QUOTE_STATUS_LABEL[status]
-          : ''
-  const counts = allRows.reduce<Partial<Record<QuoteStatus, number>>>((acc, r) => {
-    acc[r.status] = (acc[r.status] ?? 0) + 1
-    return acc
-  }, {})
+
+  const match: Record<Filter, (r: Row) => boolean> = {
+    open: (r) => !isQuoteSettled(r.display),
+    all: () => true,
+    uninvoiced: isUninvoiced,
+    unpaid_invoiced: isUnpaidInvoiced,
+    ...(Object.fromEntries(
+      STATUS_ORDER.map((s) => [s, (r: Row) => r.display === s]),
+    ) as Record<QuoteDisplayStatus, (r: Row) => boolean>),
+  }
+  const count = (f: Filter) => allRows.filter(match[f]).length
+  const rows = allRows.filter(match[current])
+
+  const filterLabel: Record<Filter, string> = {
+    open: '未完成',
+    all: '全部',
+    uninvoiced: '已收款未開發票',
+    unpaid_invoiced: '已開發票未收款',
+    ...QUOTE_DISPLAY_LABEL,
+  }
 
   return (
     <div>
       <PageHeader
         title="報價單"
-        description="系統會在到期前自動擬好草稿推到 LINE，由你確認後才寄給客戶"
+        description="預設只顯示未完成的單。已同意＋已收款＋已開發票會自動歸到「已完成」"
       />
 
       <Card>
         {allRows.length > 0 && (
           <div className="flex flex-wrap gap-1 border-b border-border px-4 py-3">
-            <FilterLink label="全部" current={status} count={allRows.length} />
-            {(Object.keys(STATUS_TONE) as QuoteStatus[]).map((value) => (
+            <FilterLink label="未完成" filter="open" current={current} count={count('open')} />
+            {STATUS_ORDER.map((value) => (
               <FilterLink
                 key={value}
-                label={QUOTE_STATUS_LABEL[value]}
-                status={value}
-                current={status}
-                count={counts[value] ?? 0}
+                label={QUOTE_DISPLAY_LABEL[value]}
+                filter={value}
+                current={current}
+                count={count(value)}
               />
             ))}
+            <span className="mx-2 border-l border-border" />
             <FilterLink
               label="已收款未開發票"
-              status="uninvoiced"
-              current={status}
-              count={uninvoicedCount}
+              filter="uninvoiced"
+              current={current}
+              count={count('uninvoiced')}
             />
             <FilterLink
               label="已開發票未收款"
-              status="unpaid_invoiced"
-              current={status}
-              count={unpaidInvoicedCount}
+              filter="unpaid_invoiced"
+              current={current}
+              count={count('unpaid_invoiced')}
             />
+            <span className="mx-2 border-l border-border" />
+            <FilterLink label="全部" filter="all" current={current} count={allRows.length} />
           </div>
         )}
 
         {allRows.length > 0 && rows.length === 0 ? (
-          <EmptyState title={`沒有「${filterLabel}」的報價單`} />
+          <EmptyState title={`沒有「${filterLabel[current]}」的報價單`} />
         ) : rows.length === 0 ? (
           <EmptyState
             title="還沒有報價單"
@@ -184,9 +206,12 @@ export default async function QuotesPage({ searchParams }: PageProps<'/quotes'>)
                   </Td>
                   <Td>
                     <span className="flex flex-wrap gap-1">
-                      <Badge tone={STATUS_TONE[row.status]}>
-                        {QUOTE_STATUS_LABEL[row.status]}
+                      <Badge tone={QUOTE_DISPLAY_TONE[row.display]}>
+                        {QUOTE_DISPLAY_LABEL[row.display]}
                       </Badge>
+                      {row.display === 'accepted' && !row.paidOn && !row.invoicedOn && (
+                        <Badge tone="warning">未收款</Badge>
+                      )}
                       {isUninvoiced(row) && <Badge tone="warning">未開發票</Badge>}
                       {isUnpaidInvoiced(row) && <Badge tone="accent">已開發票未收款</Badge>}
                     </span>
