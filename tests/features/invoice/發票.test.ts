@@ -80,10 +80,29 @@ describe('登記已開發票', () => {
     expect((await 報價單('261101'))?.invoiceNo).toBeNull()
   })
 
-  it('未收款不能登記', async () => {
+  it('先開發票再請款：客戶已同意、還沒收款也能登記', async () => {
     const q = await 已收款報價('261101', null)
+    const r = await recordInvoice(q.id, { invoicedOn: '2026-11-12', invoiceNo: 'AB12345678' }, ACTOR)
+    expect(r.ok).toBe(true)
+    const saved = await 報價單('261101')
+    expect(saved?.invoicedOn).toBe('2026-11-12')
+    expect(saved?.paidOn).toBeNull()
+  })
+
+  it('草稿不能登記', async () => {
+    const q = await 有報價單({ quote_no: '261103', client: '小森咖啡', site: '小森咖啡官網', status: 'draft', valid_until: '2026-11-24', total: '8400' })
     const r = await recordInvoice(q.id, { invoicedOn: '2026-11-12', invoiceNo: '' }, ACTOR)
     expect(r.violationType).toBe('INVALID_QUOTE_STATUS')
+  })
+
+  it('已開發票未收款的單，收款追蹤標示（已開發票）', async () => {
+    await 系統設定為({ autoSend: false, lineAdmin: true })
+    const q = await 有報價單({ quote_no: '261104', client: '小森咖啡', site: '小森咖啡官網', status: 'accepted', sent_at: '2026-11-01T10:00:00+08:00', accepted_at: '2026-11-03T10:00:00+08:00', anchor_date: '2026-11-23', valid_until: '2026-11-15', total: '8400' })
+    await recordInvoice(q.id, { invoicedOn: '2026-11-12', invoiceNo: '' }, ACTOR)
+    await 排程執行('payment-followup')
+    const texts = fakeNet.lineTexts()
+    expect(texts).toHaveLength(1)
+    expect(texts[0]).toContain('261104（已開發票）')
   })
 
   it('同一期同一個號碼不能登記兩次', async () => {

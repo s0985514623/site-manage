@@ -26,7 +26,7 @@ import { emailLayout, escapeHtml, notifyOwner } from '@/lib/mailer'
 import { fail, formError, type ActionState } from '@/server/actions/helpers'
 
 /**
- * 發票：收款後登記已開發票、每期字軌（配號區間）、空白未使用號碼提醒。
+ * 發票：登記已開發票（收款前後皆可）、每期字軌（配號區間）、空白未使用號碼提醒。
  *
  * 號碼唯一性以「同一期」判斷而不是全域：字軌每年會重複配發。
  * 空白號碼 = 該期字軌範圍 − 該期報價單上登記的號碼。
@@ -115,7 +115,10 @@ export async function recordInvoice(
 
   const quote = await db.query.quotes.findFirst({ where: eq(quotes.id, quoteId) })
   if (!quote) return fail('NOT_FOUND', '找不到這張報價單')
-  if (!quote.paidOn) return fail('INVALID_QUOTE_STATUS', '登記收款後才能登記發票')
+  // 有些客戶要先開發票才能請款，所以已寄出 / 客戶已同意就能登記，不必等收款
+  if (!quote.paidOn && quote.status !== 'sent' && quote.status !== 'accepted') {
+    return fail('INVALID_QUOTE_STATUS', '只有已寄出或客戶已同意的報價單可以登記發票')
+  }
 
   // 以 invoiced_on IS NULL 條件更新：連點兩次不會覆蓋第一次的紀錄
   const [row] = await db

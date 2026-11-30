@@ -124,6 +124,7 @@ export async function runPaymentFollowup(dryRun: boolean) {
       acceptedAt: quotes.acceptedAt,
       total: quotes.total,
       currency: quotes.currency,
+      invoicedOn: quotes.invoicedOn,
       clientName: clients.name,
     })
     .from(quotes)
@@ -138,6 +139,8 @@ export async function runPaymentFollowup(dryRun: boolean) {
     candidates.push({
       quoteId: q.id,
       quoteNo: q.quoteNo,
+      // 先開發票再請款的客戶：催款時知道發票已經給出去了
+      flag: q.invoicedOn ? '（已開發票）' : undefined,
       detail: `${q.quoteNo} ${q.clientName} ${formatMoney(q.total, q.currency)}${
         q.projectId ? '（專案）' : `，${q.anchorDate} 到期`
       }，尚未收款`,

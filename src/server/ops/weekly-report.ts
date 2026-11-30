@@ -71,7 +71,9 @@ export async function buildWeeklyReport(on: string = today()): Promise<string[]>
   const unpaid = quoteRows.filter((q) => q.status === 'accepted' && !q.paidOn)
   if (pending.length) lines.push(`待確認報價：${list(pending, (q) => q.quoteNo)}`)
   if (unanswered.length) lines.push(`未回覆報價：${list(unanswered, (q) => q.quoteNo)}`)
-  if (unpaid.length) lines.push(`未收款報價：${list(unpaid, (q) => q.quoteNo)}`)
+  if (unpaid.length) {
+    lines.push(`未收款報價：${list(unpaid, (q) => `${q.quoteNo}${q.invoicedOn ? '（已開發票）' : ''}`)}`)
+  }
   const uninvoiced = quoteRows.filter((q) => q.paidOn && !q.invoicedOn)
   if (uninvoiced.length) lines.push(`已收款未開發票：${list(uninvoiced, (q) => q.quoteNo)}`)
 

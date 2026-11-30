@@ -34,8 +34,8 @@ function isQuoteStatus(v: unknown): v is QuoteStatus {
   return typeof v === 'string' && v in STATUS_TONE
 }
 
-/** 篩選：報價狀態，或「已收款未開發票」 */
-type Filter = QuoteStatus | 'uninvoiced'
+/** 篩選：報價狀態，或發票相關的兩種 */
+type Filter = QuoteStatus | 'uninvoiced' | 'unpaid_invoiced'
 
 function FilterLink({
   label,
@@ -54,7 +54,9 @@ function FilterLink({
       href={
         status === 'uninvoiced'
           ? '/quotes?invoice=pending'
-          : status
+          : status === 'unpaid_invoiced'
+            ? '/quotes?invoice=unpaid'
+            : status
             ? `/quotes?status=${status}`
             : '/quotes'
       }
@@ -71,18 +73,36 @@ function FilterLink({
 export default async function QuotesPage({ searchParams }: PageProps<'/quotes'>) {
   const sp = await searchParams
   const status: Filter | undefined =
-    sp.invoice === 'pending' ? 'uninvoiced' : isQuoteStatus(sp.status) ? sp.status : undefined
+    sp.invoice === 'pending'
+      ? 'uninvoiced'
+      : sp.invoice === 'unpaid'
+        ? 'unpaid_invoiced'
+        : isQuoteStatus(sp.status)
+          ? sp.status
+          : undefined
   const [allRows, config] = await Promise.all([listQuotes(), getSettings()])
   const isUninvoiced = (r: (typeof allRows)[number]) => Boolean(r.paidOn) && !r.invoicedOn
   const uninvoicedCount = allRows.filter(isUninvoiced).length
+  // 先開發票再請款：發票已開、還沒收款（已取消等關閉狀態不算）
+  const isUnpaidInvoiced = (r: (typeof allRows)[number]) =>
+    Boolean(r.invoicedOn) && !r.paidOn && (r.status === 'sent' || r.status === 'accepted')
+  const unpaidInvoicedCount = allRows.filter(isUnpaidInvoiced).length
   const rows =
     status === 'uninvoiced'
       ? allRows.filter(isUninvoiced)
-      : status
+      : status === 'unpaid_invoiced'
+        ? allRows.filter(isUnpaidInvoiced)
+        : status
         ? allRows.filter((r) => r.status === status)
         : allRows
   const filterLabel =
-    status === 'uninvoiced' ? '已收款未開發票' : status ? QUOTE_STATUS_LABEL[status] : ''
+    status === 'uninvoiced'
+      ? '已收款未開發票'
+      : status === 'unpaid_invoiced'
+        ? '已開發票未收款'
+        : status
+          ? QUOTE_STATUS_LABEL[status]
+          : ''
   const counts = allRows.reduce<Partial<Record<QuoteStatus, number>>>((acc, r) => {
     acc[r.status] = (acc[r.status] ?? 0) + 1
     return acc
@@ -113,6 +133,12 @@ export default async function QuotesPage({ searchParams }: PageProps<'/quotes'>)
               status="uninvoiced"
               current={status}
               count={uninvoicedCount}
+            />
+            <FilterLink
+              label="已開發票未收款"
+              status="unpaid_invoiced"
+              current={status}
+              count={unpaidInvoicedCount}
             />
           </div>
         )}
@@ -162,6 +188,7 @@ export default async function QuotesPage({ searchParams }: PageProps<'/quotes'>)
                         {QUOTE_STATUS_LABEL[row.status]}
                       </Badge>
                       {isUninvoiced(row) && <Badge tone="warning">未開發票</Badge>}
+                      {isUnpaidInvoiced(row) && <Badge tone="accent">已開發票未收款</Badge>}
                     </span>
                   </Td>
                   <Td align="right">

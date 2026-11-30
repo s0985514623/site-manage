@@ -127,7 +127,9 @@ export default async function QuoteDetailPage({
     quote.status === 'expired'
 
   const suggestedInvoiceNo =
-    quote.paidOn && !quote.invoicedOn ? await suggestInvoiceNo() : null
+    !quote.invoicedOn && (quote.paidOn || quote.status === 'sent' || quote.status === 'accepted')
+      ? await suggestInvoiceNo()
+      : null
 
   // 上傳的報價單沒有明細：標記已續約時改由管理者勾選這個網站要推進的項目
   const canRenewUploaded =
@@ -484,12 +486,13 @@ export default async function QuoteDetailPage({
 
       {(quote.paidOn || quote.status === 'sent' || quote.status === 'accepted') && (
         <Card
-          title="收款"
-          description="登記收款等於客戶已同意。收款不會自動推進到期日，續約仍請按「標記已續約」。收款後再登記發票"
+          title="收款與發票"
+          description="登記收款等於客戶已同意。收款不會自動推進到期日，續約仍請按「標記已續約」。發票可以在收款前或收款後登記"
         >
-          <div className="p-5">
-            {quote.paidOn ? (
-              <div className="space-y-4">
+          <div className="space-y-4 p-5">
+            <div>
+              <h4 className="mb-3 text-sm font-bold">收款</h4>
+              {quote.paidOn ? (
                 <p className="text-sm">
                   <Badge tone="safe">已收款</Badge>{' '}
                   <span className="tabular">{formatTw(quote.paidOn)}</span>，實收{' '}
@@ -497,68 +500,7 @@ export default async function QuoteDetailPage({
                     {formatMoney(quote.paidAmount ?? '0', quote.currency)}
                   </strong>
                 </p>
-                <div className="border-t border-border pt-4">
-                  {quote.invoicedOn ? (
-                    <div className="flex flex-wrap items-center gap-4">
-                      <p className="text-sm">
-                        <Badge tone="safe">已開發票</Badge>{' '}
-                        <span className="tabular">{formatTw(quote.invoicedOn)}</span>
-                        {quote.invoiceNo && (
-                          <>
-                            ，號碼{' '}
-                            <strong className="tabular">{displayInvoiceNo(quote.invoiceNo)}</strong>
-                          </>
-                        )}
-                      </p>
-                      <ConfirmForm
-                        action={clearInvoiceAction}
-                        label="清除發票紀錄"
-                        confirmLabel="確定清除"
-                        message="只清除系統裡的紀錄（回到未開發票），不會作廢實際的發票。"
-                      >
-                        <input type="hidden" name="id" value={quote.id} />
-                      </ConfirmForm>
-                    </div>
-                  ) : (
-                    <>
-                      <p className="mb-3 text-sm">
-                        <Badge tone="warning">未開發票</Badge>
-                      </p>
-                      <Disclosure label="登記已開發票">
-                        <ActionForm action={recordInvoiceAction} submitLabel="登記">
-                          <input type="hidden" name="id" value={quote.id} />
-                          <div className="grid gap-4 sm:grid-cols-2">
-                            <Field label="開立日" required>
-                              <Input
-                                name="invoicedOn"
-                                type="date"
-                                required
-                                defaultValue={today()}
-                                max={today()}
-                              />
-                            </Field>
-                            <Field
-                              label="發票號碼"
-                              hint={
-                                suggestedInvoiceNo
-                                  ? '已帶入本期字軌的下一個空白號碼，可修改'
-                                  : '例如 AB-12345678。到「發票」頁登記字軌後會自動帶入下一個號碼'
-                              }
-                            >
-                              <Input
-                                name="invoiceNo"
-                                placeholder="AB-12345678"
-                                defaultValue={suggestedInvoiceNo ? displayInvoiceNo(suggestedInvoiceNo) : ''}
-                              />
-                            </Field>
-                          </div>
-                        </ActionForm>
-                      </Disclosure>
-                    </>
-                  )}
-                </div>
-              </div>
-            ) : (
+              ) : (
               <Disclosure label="登記收款">
                 <ActionForm action={registerPaymentAction} submitLabel="登記">
                   <input type="hidden" name="id" value={quote.id} />
@@ -589,7 +531,71 @@ export default async function QuoteDetailPage({
                   </div>
                 </ActionForm>
               </Disclosure>
-            )}
+              )}
+            </div>
+            <div className="border-t border-border pt-4">
+              <h4 className="mb-3 text-sm font-bold">發票</h4>
+              {quote.invoicedOn ? (
+                <div className="flex flex-wrap items-center gap-4">
+                  <p className="text-sm">
+                    <Badge tone="safe">已開發票</Badge>{' '}
+                    <span className="tabular">{formatTw(quote.invoicedOn)}</span>
+                    {quote.invoiceNo && (
+                      <>
+                        ，號碼{' '}
+                        <strong className="tabular">{displayInvoiceNo(quote.invoiceNo)}</strong>
+                      </>
+                    )}
+                  </p>
+                  <ConfirmForm
+                    action={clearInvoiceAction}
+                    label="清除發票紀錄"
+                    confirmLabel="確定清除"
+                    message="只清除系統裡的紀錄（回到未開發票），不會作廢實際的發票。"
+                  >
+                    <input type="hidden" name="id" value={quote.id} />
+                  </ConfirmForm>
+                </div>
+              ) : (
+                <>
+                  {quote.paidOn && (
+                    <p className="mb-3 text-sm">
+                      <Badge tone="warning">已收款未開發票</Badge>
+                    </p>
+                  )}
+                  <Disclosure label="登記已開發票">
+                    <ActionForm action={recordInvoiceAction} submitLabel="登記">
+                      <input type="hidden" name="id" value={quote.id} />
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        <Field label="開立日" required>
+                          <Input
+                            name="invoicedOn"
+                            type="date"
+                            required
+                            defaultValue={today()}
+                            max={today()}
+                          />
+                        </Field>
+                        <Field
+                          label="發票號碼"
+                          hint={
+                            suggestedInvoiceNo
+                              ? '已帶入本期字軌的下一個空白號碼，可修改'
+                              : '例如 AB-12345678。到「發票」頁登記字軌後會自動帶入下一個號碼'
+                          }
+                        >
+                          <Input
+                            name="invoiceNo"
+                            placeholder="AB-12345678"
+                            defaultValue={suggestedInvoiceNo ? displayInvoiceNo(suggestedInvoiceNo) : ''}
+                          />
+                        </Field>
+                      </div>
+                    </ActionForm>
+                  </Disclosure>
+                </>
+              )}
+            </div>
           </div>
         </Card>
       )}
@@ -713,6 +719,7 @@ export default async function QuoteDetailPage({
           </div>
         </Card>
       )}
+
     </div>
   )
 }
