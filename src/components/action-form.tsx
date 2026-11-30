@@ -1,8 +1,14 @@
 'use client'
 
-import { useActionState, useEffect, useRef, useState } from 'react'
+import {
+  startTransition,
+  useActionState,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
 import { useFormStatus } from 'react-dom'
-import type { ReactNode } from 'react'
+import type { FormEvent, ReactNode } from 'react'
 
 import { Button, FormError } from './ui'
 import { emptyState, type ActionState } from '@/server/actions/helpers'
@@ -15,11 +21,15 @@ type Action = (
 function SubmitButton({
   children,
   variant = 'primary',
+  pending: pendingProp,
 }: {
   children: ReactNode
   variant?: 'primary' | 'secondary' | 'danger'
+  /** 表單不是用 action 屬性送出時（useFormStatus 抓不到），由外部傳入 */
+  pending?: boolean
 }) {
-  const { pending } = useFormStatus()
+  const status = useFormStatus()
+  const pending = pendingProp ?? status.pending
   return (
     <Button type="submit" variant={variant} disabled={pending}>
       {pending ? '處理中…' : children}
@@ -55,8 +65,20 @@ export function ActionForm({
   savedLabel?: string
   className?: string
 }) {
-  const [state, formAction] = useActionState(action, emptyState)
+  const [state, formAction, pending] = useActionState(action, emptyState)
   const ref = useRef<HTMLFormElement>(null)
+
+  /**
+   * 不用 <form action>：React 19 在 action 完成後會自動 reset 表單，
+   * 而 <select defaultValue> 會被 reset 回「第一次 render 的值」而不是最新的
+   * defaultValue（例：網站狀態存成「已結案」後畫面又跳回「已上線」，
+   * 下次儲存就把舊值寫回去）。改由 onSubmit 手動送出，欄位維持使用者看到的值。
+   */
+  function handleSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    const formData = new FormData(e.currentTarget)
+    startTransition(() => formAction(formData))
+  }
 
   /**
    * 「已儲存」提示不鏡射成另一份 state —— 那得在 effect 裡同步 setSaved，
@@ -83,12 +105,14 @@ export function ActionForm({
   }, [saved, state])
 
   return (
-    <form ref={ref} action={formAction} className={className}>
+    <form ref={ref} onSubmit={handleSubmit} className={className}>
       {children}
       <div className="mt-4 space-y-3">
         <FormError message={state.error} />
         <div className="flex items-center gap-3">
-          <SubmitButton variant={submitVariant}>{submitLabel}</SubmitButton>
+          <SubmitButton variant={submitVariant} pending={pending}>
+            {submitLabel}
+          </SubmitButton>
           {saved && <span className="text-sm text-safe">{savedLabel}</span>}
           {footer}
         </div>
