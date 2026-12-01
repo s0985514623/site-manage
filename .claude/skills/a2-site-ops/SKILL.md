@@ -112,6 +112,17 @@ wp --path=… rewrite flush
 - 不要碰別的網站的資料夾。一個任務只動使用者點名的那個網站。
 - 這把 SSH 金鑰（`~/.ssh/a2_hosting`）只用在 A2，不要複製到任何地方。
 
+## 專案設定的硬性限制
+
+`.claude/settings.json` 與 `.claude/hooks/a2-guard.mjs` 會由程式強制執行以下規則，與上面的文字規則無關：
+
+- `a2-sites.sh`、`a2-check.sh` 自動放行。
+- 任何連到 A2 的 `ssh` / `scp` / `sftp` / `rsync`，以及 `a2-backup.sh`，每次都要使用者確認。
+- 連到 A2 的指令含 `rm -r`、`wp db reset|drop|clean`、沒有 `--dry-run` 的 `search-replace`、SQL `DROP` / `TRUNCATE`、`find -delete`、覆寫 `wp-config.php` 時直接被拒絕。
+
+被拒絕時不要換個寫法再試（包進腳本、改用別名、拆成多個指令都算繞過）。
+向使用者說明想做什麼與原因，由使用者決定是否自己到主機上執行。
+
 ## 範圍
 
 只涵蓋 A2。Kinsta 與路可的網站還沒有設定 SSH，遇到時告訴使用者目前做不到，
