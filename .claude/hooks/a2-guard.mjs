@@ -1,15 +1,19 @@
 #!/usr/bin/env node
 /**
- * PreToolUse hook：守住對客戶主機（A2）的遠端指令。
+ * PreToolUse hook：守住對客戶主機（A2、Kinsta）的遠端指令。
+ * （檔名沿用 a2-guard，Kinsta 是後來加入的。）
  *
- * - 指令會連到 A2，且含有無法挽回的破壞性操作 → 直接拒絕（deny）
- * - 指令會連到 A2（其餘情況）→ 一律要使用者確認（ask），不論權限模式
+ * - 指令會連到客戶主機，且含有無法挽回的破壞性操作 → 直接拒絕（deny）
+ * - 指令會連到客戶主機（其餘情況）→ 一律要使用者確認（ask），不論權限模式
  * - 其他指令 → 不表態，照原本的權限流程
  *
- * 唯讀腳本 a2-sites.sh / a2-check.sh 的指令列本身沒有 ssh 字樣，不會被這裡攔下，
- * 由 settings.json 的 allow 規則放行。
+ * 唯讀腳本 a2-sites.sh / a2-check.sh / kinsta-sites.sh / kinsta-check.sh 的指令列本身
+ * 沒有遠端連線工具的字樣，不會被這裡攔下，由 settings.json 的 allow 規則放行。
  *
- * 這是黑名單，擋不完所有危險指令；真正的防線是「連 A2 就要確認」這一條。
+ * Kinsta 靠指令裡的 `kinsta` 字樣辨認（SSH 別名 kinsta-*、金鑰 id_ed25519_kinsta），
+ * 所以連 Kinsta 一律用別名，不要直接打 使用者@IP。
+ *
+ * 這是黑名單，擋不完所有危險指令；真正的防線是「連客戶主機就要確認」這一條。
  */
 
 import { readFileSync } from 'node:fs'
@@ -24,11 +28,15 @@ try {
 const command = String(input?.tool_input?.command ?? '')
 if (!command) process.exit(0)
 
-/** 這個指令會不會連到 A2 */
+/** 這個指令會不會連到客戶主機 */
 const REMOTE_TOOL = /(^|[\s;&|(`$])(ssh|scp|sftp|rsync)(\.exe)?\s/i
 const A2_MARKER = /(^|[\s'"@=:/\\])a2([\s:'"]|$)|a2_hosting|a2hosting|a2hosted|\b7822\b/i
-const targetsA2 = REMOTE_TOOL.test(command) && A2_MARKER.test(command)
-if (!targetsA2) process.exit(0)
+const KINSTA_MARKER = /kinsta/i
+// kinsta-ssh.sh / kinsta-sftp.sh 是包了一層的 ssh / sftp（帶密碼登入用），同樣要攔
+const KINSTA_WRAPPER = /kinsta-(ssh|sftp)\.sh/i
+if (!REMOTE_TOOL.test(command) && !KINSTA_WRAPPER.test(command)) process.exit(0)
+const target = A2_MARKER.test(command) ? 'A2' : KINSTA_MARKER.test(command) ? 'Kinsta' : null
+if (!target) process.exit(0)
 
 /** 無法挽回的操作：[判斷式, 說明] */
 const DESTRUCTIVE = [
@@ -68,10 +76,10 @@ function decide(permissionDecision, permissionDecisionReason) {
 if (hits.length > 0) {
   decide(
     'deny',
-    `已擋下：這個指令會在客戶主機（A2）上執行無法挽回的操作（${hits.join('、')}）。` +
+    `已擋下：這個指令會在客戶主機（${target}）上執行無法挽回的操作（${hits.join('、')}）。` +
       '不要改寫指令繞過這個檢查。向使用者說明你想做什麼、為什麼需要，' +
       '由使用者決定是否自己在主機上執行。',
   )
 }
 
-decide('ask', '這個指令會連到客戶主機（A2 正式站）。確認內容與你交代的任務相符再同意。')
+decide('ask', `這個指令會連到客戶主機（${target}）。確認內容與你交代的任務相符再同意。`)
