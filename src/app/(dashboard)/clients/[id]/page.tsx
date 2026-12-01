@@ -213,6 +213,9 @@ export default async function ClientDetailPage({
                     placeholder="https://example.com"
                   />
                 </Field>
+                <Field label="測試站網址" hint="沒有測試站就留空">
+                  <Input name="stagingUrl" type="url" />
+                </Field>
                 <Field label="CMS / 平台">
                   <Input name="cmsType" placeholder="WordPress" />
                 </Field>

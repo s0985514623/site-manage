@@ -21,6 +21,13 @@ const siteSchema = z.object({
       (v) => v === '' || /^https?:\/\/.+/.test(v),
       '網址需以 http:// 或 https:// 開頭',
     ),
+  stagingUrl: z
+    .string()
+    .trim()
+    .refine(
+      (v) => v === '' || /^https?:\/\/.+/.test(v),
+      '測試站網址需以 http:// 或 https:// 開頭',
+    ),
   cmsType: z.string().trim(),
   status: z.enum(['building', 'live', 'paused', 'closed']),
   dnsNote: z.string().trim(),
@@ -42,6 +49,7 @@ export async function createSite(
     clientId: read(formData, 'clientId'),
     name: read(formData, 'name'),
     primaryUrl: read(formData, 'primaryUrl'),
+    stagingUrl: read(formData, 'stagingUrl'),
     cmsType: read(formData, 'cmsType'),
     status: read(formData, 'status') || 'live',
     dnsNote: read(formData, 'dnsNote'),
@@ -56,6 +64,7 @@ export async function createSite(
       clientId: d.clientId,
       name: d.name,
       primaryUrl: d.primaryUrl || null,
+      stagingUrl: d.stagingUrl || null,
       cmsType: d.cmsType || null,
       status: d.status,
       dnsNote: d.dnsNote || null,
@@ -81,6 +90,7 @@ export async function updateSite(
     clientId: read(formData, 'clientId'),
     name: read(formData, 'name'),
     primaryUrl: read(formData, 'primaryUrl'),
+    stagingUrl: read(formData, 'stagingUrl'),
     cmsType: read(formData, 'cmsType'),
     status: read(formData, 'status') || 'live',
     dnsNote: read(formData, 'dnsNote'),
@@ -100,6 +110,7 @@ export async function updateSite(
     .set({
       name: d.name,
       primaryUrl: d.primaryUrl || null,
+      stagingUrl: d.stagingUrl || null,
       cmsType: d.cmsType || null,
       status: d.status,
       dnsNote: d.dnsNote || null,

@@ -393,6 +393,16 @@ export default async function SiteDetailPage({
                 {site.primaryUrl}
               </a>
             )}
+            {site.stagingUrl && (
+              <a
+                href={site.stagingUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hover:text-accent hover:underline"
+              >
+                測試站
+              </a>
+            )}
             {site.cmsType && <span>{site.cmsType}</span>}
           </span>
         }
@@ -730,6 +740,13 @@ export default async function SiteDetailPage({
                   name="primaryUrl"
                   type="url"
                   defaultValue={site.primaryUrl ?? ''}
+                />
+              </Field>
+              <Field label="測試站網址" hint="沒有測試站就留空">
+                <Input
+                  name="stagingUrl"
+                  type="url"
+                  defaultValue={site.stagingUrl ?? ''}
                 />
               </Field>
               <Field label="CMS / 平台">

@@ -224,6 +224,8 @@ export const sites = pgTable(
       .references(() => clients.id, { onDelete: 'cascade' }),
     name: text('name').notNull(),
     primaryUrl: text('primary_url'),
+    /** 測試站網址。沒有測試站的網站（多數共享主機）留空 */
+    stagingUrl: text('staging_url'),
     cmsType: text('cms_type'), // WordPress / Shopify / 靜態站 ...
     status: siteStatusEnum('status').notNull().default('live'),
     /** A 記錄指向哪台主機、MX 指向哪、是否走 Cloudflare — 換主機時能省半天 */
@@ -663,6 +665,13 @@ export const settings = pgTable('settings', {
   linePushMonthlyLimit: integer('line_push_monthly_limit')
     .notNull()
     .default(200),
+
+  /**
+   * AI 助理 API（/api/agent/*）的權杖。只存 sha256，明文只在產生當下顯示一次。
+   * 空 = 尚未產生或已撤銷，端點一律回 401。
+   */
+  agentTokenHash: text('agent_token_hash'),
+  agentTokenCreatedAt: timestamp('agent_token_created_at', { withTimezone: true }),
 
   updatedAt: updatedAt(),
 })

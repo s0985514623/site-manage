@@ -16,6 +16,7 @@ info:
       - /api/cron/*  ：Authorization: Bearer CRON_SECRET（或 x-cron-secret）
       - /api/line/webhook：X-Line-Signature + LINE_ADMIN_USER_ID
       - /healthz  ：不需驗證
+      - /api/agent/*：Authorization: Bearer <設定頁產生的權杖>
 
 tags:
   - name: settings
@@ -465,6 +466,22 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Health' }
+
+  /api/agent/sites:
+    get:
+      tags: [ops]
+      operationId: listSitesForAgent
+      summary: AI 助理查詢網站清單
+      x-implementation: route
+      x-feature: features/ops/AI助理查詢網站清單.feature
+      responses:
+        '200':
+          description: >-
+            { sites: [{ id, name, client, status, url, stagingUrl, cms, dnsNote,
+            hosting: [{ name, provider, account }], logins: [{ label, url, username }],
+            monitor: { enabled, up, consecutiveFailures } }] }。不含任何密碼
+        '401':
+          description: 未帶權杖、權杖錯誤、或尚未產生權杖
 
 components:
   securitySchemes:

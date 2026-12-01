@@ -19,8 +19,11 @@ import {
 import { db } from '@/db'
 import { plans, type Plan } from '@/db/schema'
 import { CYCLE_LABEL } from '@/lib/dates'
-import { features } from '@/lib/env'
+import { env, features } from '@/lib/env'
 import { SERVICE_TYPE_LABEL } from '@/lib/labels'
+import { AgentTokenGenerator } from '@/components/agent-token'
+import { revokeAgentTokenAction } from '@/server/actions/agent'
+import { agentTokenStatus } from '@/server/agent/token'
 import { TAX_MODE_LABEL, formatMoney } from '@/lib/money'
 import { calendarStatus } from '@/lib/gcal'
 import { getSettings } from '@/lib/settings'
@@ -248,12 +251,13 @@ export default async function SettingsPage({
   const gcalDetail =
     typeof params.detail === 'string' ? params.detail : undefined
 
-  const [config, planRows, gcal, stampFiles, tasks] = await Promise.all([
+  const [config, planRows, gcal, stampFiles, tasks, agentToken] = await Promise.all([
     getSettings(),
     db.query.plans.findMany({ orderBy: [asc(plans.sortOrder), asc(plans.name)] }),
     calendarStatus(),
     stampStatus(),
     listScheduledTasks(),
+    agentTokenStatus(),
   ])
 
   return (
@@ -806,6 +810,52 @@ export default async function SettingsPage({
               hint="關閉時 PDF 的用印欄留白，可以印出來手動蓋章"
             />
           </ActionForm>
+        </div>
+      </Card>
+
+      <Card
+        title="AI 助理 API"
+        description="讓 AI 助理唯讀查詢網站清單（網址、測試站、主機商、有哪些登入入口）。不含任何密碼、報價與聯絡人"
+      >
+        <div className="space-y-4 p-5">
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            {agentToken.createdAt ? (
+              <>
+                <Badge tone="safe">已啟用</Badge>
+                <span className="text-muted">
+                  權杖產生於{' '}
+                  <span className="tabular">
+                    {agentToken.createdAt.toLocaleString('zh-TW', {
+                      timeZone: 'Asia/Taipei',
+                    })}
+                  </span>
+                </span>
+              </>
+            ) : (
+              <>
+                <Badge>未啟用</Badge>
+                <span className="text-muted">還沒有權杖，端點一律拒絕存取</span>
+              </>
+            )}
+          </div>
+          <AgentTokenGenerator hasToken={Boolean(agentToken.createdAt)} />
+          <p className="rounded-lg border border-border bg-surface-muted p-4 font-mono text-xs text-muted">
+            GET {env.APP_URL}/api/agent/sites
+            <br />
+            Authorization: Bearer &lt;權杖&gt;
+          </p>
+          {agentToken.createdAt && (
+            <div className="border-t border-border pt-4">
+              <ConfirmForm
+                action={revokeAgentTokenAction}
+                label="撤銷權杖"
+                confirmLabel="確定撤銷"
+                message="撤銷後 AI 助理立即無法查詢，要再用得重新產生。"
+              >
+                <input type="hidden" name="revoke" value="1" />
+              </ConfirmForm>
+            </div>
+          )}
         </div>
       </Card>
 

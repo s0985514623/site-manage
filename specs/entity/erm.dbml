@@ -96,6 +96,7 @@ Table sites {
   client_id    uuid        [not null]
   name         text        [not null]
   primary_url  text
+  staging_url  text        [note: '[NEW] 測試站網址；沒有測試站留空']
   status       site_status [not null, default: 'live']
   Note: '網站（其餘欄位不變，略）。轉維運時若專案未綁網站，以 status = live 新建'
 }
@@ -247,6 +248,8 @@ Table settings {
   line_push_count           integer [not null, default: 0]
   line_push_monthly_limit   integer [not null, default: 200]
   auto_send_enabled         boolean [not null, default: false, note: '[NEW] false = 手動寄；true = LINE 確認後自動寄']
+  agent_token_hash          text    [note: '[NEW] AI 助理 API 權杖的 sha256；空 = 未啟用']
+  agent_token_created_at    timestamptz
   quote_followup_days       integer [not null, default: 7, note: '[NEW] 未回覆追蹤天數，>= 1']
   gcal_project_calendar_id  text    [note: '[NEW]「專案管理」日曆 id，首次同步時自動建立']
   Note: '單列設定表（其餘欄位不變，略）'
