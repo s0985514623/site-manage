@@ -74,6 +74,13 @@
 - 不做 AI Gateway（使用者決定）：AI 的操作由本機 Orca 執行，這支 API 只提供清單。要讓 AI 取得密碼是另一個決定，目前**不開放**。
 - 網站新增「測試站網址」（`sites.staging_url`，選填）：多數 A2 共享主機的網站沒有測試站，留空；API 回 `stagingUrl: null`，代表變更只能直接動正式站。
 
+### AI 連 Kinsta 網站（2026-12-01 追加）
+- `kinsta-site-ops` skill（`.claude/skills/kinsta-site-ops/`）：SSH + WP-CLI 做列網站、唯讀健檢、自行打包備份、更新、清快取。
+- **只用 SSH，不用 Kinsta API**（使用者決定）：使用者在 MyKinsta 是被授權的網站層級帳號，沒有 Company settings，建不了 API key。所以 MyKinsta 後台的備份／還原點、正式站 ↔ 測試站推送、自動列出網站都不做，需要時使用者自己到後台操作。`.env.local` 的 `KINSTA_API_KEY`／`KINSTA_COMPANY_ID` 留空，之後拿到 key 才用得上。
+- 專用金鑰 `~/.ssh/id_ed25519_kinsta`（**無 passphrase**，只給 Kinsta；外流時到 MyKinsta 刪公鑰）。原本的 `id_ed25519`（VPS）不共用。
+- Kinsta 每個網站、每個環境各一組連線，記在 `~/.ssh/config`，別名 `kinsta-<站名>`（測試站加 `-stg`）。新增網站＝使用者貼 MyKinsta 的 SSH 指令。已接：時時醫美（`kinsta-shishibeauty`）、築苗園區（`kinsta-newdream`）、晶好購（`kinsta-silkslife`、`kinsta-silkslife-stg`）、無限創意測試站（`kinsta-williamwong5-stg`）。**無限創意正式站（`kinsta-williamwong5`）只有 SFTP**：對方只給帳號密碼，登入後不能跑指令（實測 `exec request failed`），所以只能傳檔，健檢／備份／WP-CLI／清快取都做不到，這類工作先在它的測試站做。使用者決定把密碼存在主 checkout 的 `.env.local`（`KINSTA_SSH_PASSWORD_WILLIAMWONG5`，明文、git 忽略），由 `kinsta-askpass.sh` 交給 ssh；臨時指令一律走 `kinsta-ssh.sh`／`kinsta-sftp.sh`。
+- 攔截 hook 沿用 `.claude/hooks/a2-guard.mjs`（檔名沒改），靠指令裡的 `kinsta` 字樣辨認，所以連 Kinsta 一律用別名、不直接打 IP。
+
 ### 近況（2026-11-24 追加）
 - 專案頁與網站頁各有「近況」對話串：每則文字＋最多 10 張圖片（合計 10MB），依時間由舊到新、最新在最下面。
 - 圖片只收 JPG／PNG／WebP（瀏覽器能直接顯示）；送出前在瀏覽器把大圖縮到長邊 1920px 的 JPEG。可貼上、拖曳圖片，Ctrl+Enter 送出。
