@@ -63,8 +63,8 @@ export const CYCLE_LABEL: Record<BillingCycle, string> = {
  * 因此報價單上的服務期間（period_start ~ period_end）的結束日，
  * 正好等於續約後的新到期日，兩邊定義一致不會對不上。
  */
-export function advanceByCycle(date: DateStr, cycle: BillingCycle): DateStr {
-  return formatDate(addMonths(parseISO(date), CYCLE_MONTHS[cycle]))
+export function advanceByCycle(date: DateStr, cycle: BillingCycle, times = 1): DateStr {
+  return formatDate(addMonths(parseISO(date), CYCLE_MONTHS[cycle] * times))
 }
 
 export function formatDate(date: Date): DateStr {

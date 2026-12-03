@@ -369,7 +369,7 @@ export default async function SiteDetailPage({
   const missingPrice = billable.filter((s) => !s.priceAmount)
   // 還沒被任何報價單涵蓋、可以開進續約報價的項目（依到期日排序，第一筆為錨點）
   const quotable = billable
-    .filter((s) => s.renewalState === 'upcoming' && !s.currentQuoteId && s.priceAmount)
+    .filter((s) => s.renewalState === 'upcoming' && !s.currentQuoteId)
     .sort((a, b) => a.expiresAt.localeCompare(b.expiresAt))
   const renewalAnchor = quotable[0]
 
@@ -427,7 +427,7 @@ export default async function SiteDetailPage({
         title="服務項目"
         description={
           renewalAnchor
-            ? `最早可續約：${renewalAnchor.identifier}（${formatTw(renewalAnchor.expiresAt)} 到期）。開立時會把之後一段期間內到期的項目合併成一張`
+            ? `最早可續約：${renewalAnchor.identifier}（${formatTw(renewalAnchor.expiresAt)} 到期）。開立時可勾選項目、調整年數與價格`
             : '每一個會到期的東西都是獨立一筆：網域、主機、SSL、維護合約各自有到期日與價格'
         }
         action={renewalAnchor ? <RenewalQuoteButton siteId={site.id} /> : undefined}

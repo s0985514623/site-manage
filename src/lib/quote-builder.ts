@@ -362,6 +362,7 @@ export type DraftItem = {
   specNote: string | null
   periodStart: DateStr
   periodEnd: DateStr
+  quantity: string
   unit: string
   unitPrice: string
   amount: string
@@ -380,12 +381,16 @@ export type DraftItem = {
 export function buildItems(
   items: Service[],
   specByPlanId: Map<string, string> = new Map(),
+  overrides: Map<string, ItemOverride> = new Map(),
 ): DraftItem[] {
   return items.map((service, index) => {
     const cycle = service.billingCycle as BillingCycle
+    const override = overrides.get(service.id)
+    // 期數：一次續幾個週期（年繳項目就是幾年），預設 1
+    const periods = override?.periods ?? 1
     const periodStart = renewalPeriodStart(service.expiresAt)
-    const periodEnd = advanceByCycle(service.expiresAt, cycle)
-    const price = service.priceAmount ?? '0'
+    const periodEnd = advanceByCycle(service.expiresAt, cycle, periods)
+    const price = override?.unitPrice ?? service.priceAmount ?? '0'
 
     const specNote =
       service.specNote ??
@@ -409,12 +414,21 @@ export function buildItems(
       specNote: specNote ? `${specNote}\n${period}` : period,
       periodStart,
       periodEnd,
+      quantity: String(periods),
       unit: CYCLE_UNIT[cycle],
       unitPrice: Number(price).toFixed(2),
-      amount: (lineAmountCents(price, 1) / 100).toFixed(2),
+      amount: (lineAmountCents(price, periods) / 100).toFixed(2),
       sortOrder: index,
     }
   })
+}
+
+/** 手動開立時，管理者對單一項目調整的期數與單價 */
+export type ItemOverride = {
+  /** 續幾個計費週期（年繳 = 幾年），1 以上整數 */
+  periods: number
+  /** 單價（每個週期），'1200.00' 格式 */
+  unitPrice: string
 }
 
 /** 取出所有方案範本的規格說明，供 buildItems 回退使用 */
@@ -479,9 +493,10 @@ export async function createQuoteForGroup(
   group: QuoteGroup,
   config: Settings,
   planSpecs?: Map<string, string>,
+  overrides?: Map<string, ItemOverride>,
 ): Promise<CreatedQuote> {
   const issueDate = today()
-  const items = buildItems(group.items, planSpecs ?? (await loadPlanSpecs()))
+  const items = buildItems(group.items, planSpecs ?? (await loadPlanSpecs()), overrides)
   const totals = computeTotals(
     items.map((i) => toCents(i.amount)),
     config.defaultTaxMode as TaxMode,
@@ -539,7 +554,7 @@ export async function createQuoteForGroup(
         specNote: i.specNote,
         periodStart: i.periodStart,
         periodEnd: i.periodEnd,
-        quantity: '1',
+        quantity: i.quantity,
         unit: i.unit,
         unitPrice: i.unitPrice,
         amount: i.amount,

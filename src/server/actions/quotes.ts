@@ -6,13 +6,18 @@ import { and, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm'
 
 import { requireUser } from '@/auth'
 import { db } from '@/db'
-import { activityLogs, quotes, services } from '@/db/schema'
+import { activityLogs, quoteItems, quotes, services } from '@/db/schema'
 import { logActivity } from '@/lib/activity'
 import { advanceByCycle, type BillingCycle } from '@/lib/dates'
 import { checkUploadFile, type CheckedFile } from '@/lib/upload-file'
 import { registerPayment } from '@/server/quotes/payment'
 import { deleteQuote } from '@/server/quotes/delete'
-import { createRenewalQuote } from '@/server/quotes/renewal'
+import {
+  createRenewalQuote,
+  listRenewalCandidates,
+  type RenewalCandidate,
+  type RenewalSelection,
+} from '@/server/quotes/renewal'
 import { uploadQuote } from '@/server/quotes/upload'
 import { syncService } from '@/server/gcal-sync'
 import { cancelQuote, sendQuoteToClient } from '@/server/send-quote'
@@ -46,6 +51,14 @@ export async function sendQuote(
   return { ok: true }
 }
 
+/** 開立續約報價單表單打開時，載入該網站可續約的項目 */
+export async function loadRenewalCandidates(
+  siteId: string,
+): Promise<RenewalCandidate[] | null> {
+  await requireUser()
+  return listRenewalCandidates(siteId)
+}
+
 /**
  * 手動開立續約報價單（網站頁、到期總表的按鈕）。
  * 成功後直接跳到報價單頁，讓管理者檢查內容後寄出。
@@ -57,7 +70,17 @@ export async function createRenewalQuoteAction(
   const email = await requireUser()
   const siteId = read(formData, 'siteId')
 
-  const result = await createRenewalQuote(siteId, email)
+  // 開立表單送出勾選的項目；每項帶「期數」與「單價」，欄位名稱以項目 id 結尾
+  const selection: RenewalSelection = formData
+    .getAll('serviceId')
+    .filter((v): v is string => typeof v === 'string' && v.length > 0)
+    .map((serviceId) => ({
+      serviceId,
+      periods: Number(read(formData, `periods:${serviceId}`)),
+      unitPrice: read(formData, `unitPrice:${serviceId}`),
+    }))
+
+  const result = await createRenewalQuote(siteId, email, selection)
   if (!result.ok) return { error: result.error, violationType: result.violationType }
 
   revalidatePath('/quotes')
@@ -171,14 +194,29 @@ export async function markQuoteRenewed(
     return { error: '這張報價單沒有涵蓋任何項目，或項目已被處理過。' }
   }
 
+  /**
+   * 新到期日以報價明細的期間迄日為準：手動開立可以一次續多年，
+   * 只推一個週期會跟客戶付錢買的期間對不上。舊單沒有迄日才退回推一個週期。
+   */
+  const itemRows = await db
+    .select({ serviceId: quoteItems.serviceId, periodEnd: quoteItems.periodEnd })
+    .from(quoteItems)
+    .where(eq(quoteItems.quoteId, id))
+  const periodEndByService = new Map(
+    itemRows
+      .filter((r) => r.serviceId && r.periodEnd)
+      .map((r) => [r.serviceId!, r.periodEnd!]),
+  )
+
   const advanced: { identifier: string; from: string; to: string }[] = []
 
   await db.transaction(async (tx) => {
     for (const service of covered) {
-      const next = advanceByCycle(
-        service.expiresAt,
-        service.billingCycle as BillingCycle,
-      )
+      const fromItem = periodEndByService.get(service.id)
+      const next =
+        fromItem && fromItem > service.expiresAt
+          ? fromItem
+          : advanceByCycle(service.expiresAt, service.billingCycle as BillingCycle)
       advanced.push({
         identifier: service.identifier,
         from: service.expiresAt,
