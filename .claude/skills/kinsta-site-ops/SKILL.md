@@ -194,4 +194,4 @@ hook 靠指令裡的 `kinsta` 字樣辨認目標，所以**一律用 `kinsta-*` 
 
 ## 範圍
 
-只涵蓋 Kinsta。A2 的網站用 `a2-site-ops`；路可的網站還沒有設定 SSH，遇到時告訴使用者目前做不到。
+只涵蓋 Kinsta。A2 的網站用 `a2-site-ops`；路可等只能用 SFTP 的網站用 `sftp-site-ops`。

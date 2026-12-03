@@ -125,5 +125,5 @@ wp --path=… rewrite flush
 
 ## 範圍
 
-只涵蓋 A2。Kinsta 的網站用 `kinsta-site-ops`；路可的網站還沒有設定 SSH，
-遇到時告訴使用者目前做不到，不要試著用 A2 的方式去連。
+只涵蓋 A2。Kinsta 的網站用 `kinsta-site-ops`；路可等只能用 SFTP 的網站用 `sftp-site-ops`。
+不要試著用 A2 的方式去連。
