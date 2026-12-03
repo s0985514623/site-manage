@@ -6,7 +6,7 @@ import { z } from 'zod'
 
 import { requireUser } from '@/auth'
 import { db } from '@/db'
-import { providers, services } from '@/db/schema'
+import { providers, services, serviceTypeEnum } from '@/db/schema'
 import { logActivity } from '@/lib/activity'
 import { formError, type ActionState } from './helpers'
 
@@ -20,6 +20,7 @@ import { formError, type ActionState } from './helpers'
 const schema = z.object({
   name: z.string().trim().min(1, '請填寫供應商名稱').max(50, '名稱太長'),
   sortOrder: z.coerce.number().int(),
+  serviceTypes: z.array(z.enum(serviceTypeEnum.enumValues, '服務類型不正確')),
 })
 
 function read(formData: FormData, key: string): string {
@@ -37,6 +38,7 @@ export async function saveProvider(
   const parsed = schema.safeParse({
     name: read(formData, 'name'),
     sortOrder: read(formData, 'sortOrder') || '0',
+    serviceTypes: formData.getAll('serviceTypes').map(String),
   })
   if (!parsed.success) return formError(parsed.error)
   const d = parsed.data
@@ -59,11 +61,22 @@ export async function saveProvider(
   if (id) {
     const old = await db.query.providers.findFirst({ where: eq(providers.id, id) })
     if (!old) return { error: '找不到這個供應商', violationType: 'NOT_FOUND' }
+    if (old.locked && old.name !== d.name) {
+      return {
+        error: `「${old.name}」是 AI 助理用來判斷主機商的名稱，不能改名`,
+        violationType: 'PROVIDER_LOCKED',
+      }
+    }
 
     await db.transaction(async (tx) => {
       await tx
         .update(providers)
-        .set({ name: d.name, sortOrder: d.sortOrder, updatedAt: new Date() })
+        .set({
+          name: d.name,
+          serviceTypes: d.serviceTypes,
+          sortOrder: d.sortOrder,
+          updatedAt: new Date(),
+        })
         .where(eq(providers.id, id))
       if (old.name !== d.name) {
         await tx
@@ -79,7 +92,7 @@ export async function saveProvider(
   } else {
     const [row] = await db
       .insert(providers)
-      .values({ name: d.name, sortOrder: d.sortOrder })
+      .values({ name: d.name, serviceTypes: d.serviceTypes, sortOrder: d.sortOrder })
       .returning({ id: providers.id })
     await logActivity(email, 'provider.created', 'provider', row.id, { name: d.name })
   }
@@ -99,6 +112,12 @@ export async function deleteProvider(
 
   const row = await db.query.providers.findFirst({ where: eq(providers.id, id) })
   if (!row) return { error: '找不到這個供應商', violationType: 'NOT_FOUND' }
+  if (row.locked) {
+    return {
+      error: `「${row.name}」是 AI 助理用來判斷主機商的名稱，不能刪除`,
+      violationType: 'PROVIDER_LOCKED',
+    }
+  }
 
   // 還有服務項目用這個名稱時不刪：刪了選單裡就選不回來，改名才是正解
   const [{ n }] = await db

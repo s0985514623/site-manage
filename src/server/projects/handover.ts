@@ -24,6 +24,7 @@ const itemSchema = z.object({
     .min(1, '請填寫售價')
     .refine((v) => Number.isFinite(Number(v)) && Number(v) >= 0, '售價不可為負數'),
   billingCycle: z.enum(billingCycleEnum.enumValues).default('yearly'),
+  provider: z.string().trim().max(50).optional(),
 })
 
 const handoverSchema = z.object({
@@ -42,6 +43,8 @@ export type HandoverItemInput = {
   expiresAt: string
   priceAmount: string
   billingCycle?: string
+  /** 供應商名稱（設定頁的供應商清單）；留空 = 未指定 */
+  provider?: string
 }
 
 export type HandoverInput = {
@@ -107,6 +110,7 @@ export async function submitHandover(
           expiresAt: i.expiresAt,
           priceAmount: Number(i.priceAmount).toFixed(2),
           billingCycle: i.billingCycle,
+          provider: i.provider || null,
           status: 'active' as const,
           renewalState: 'upcoming' as const,
           isOurs: true,

@@ -447,6 +447,24 @@ paths:
       responses:
         '200': { description: 'ActionState；NOT_FOUND / SYSTEM_TASK_NOT_DELETABLE' }
 
+  /settings/providers:
+    post:
+      tags: [settings]
+      operationId: saveProvider
+      summary: 新增或修改供應商（名稱、適用類型、排序）；鎖定的供應商改名回 PROVIDER_LOCKED
+      x-implementation: server-action
+      x-feature: features/settings/管理供應商.feature
+      responses:
+        '200': { description: 'ActionState；INVALID_ARGUMENT / NOT_FOUND / PROVIDER_LOCKED' }
+    delete:
+      tags: [settings]
+      operationId: deleteProvider
+      summary: 刪除供應商（鎖定的回 PROVIDER_LOCKED；有服務項目在用時失敗）
+      x-implementation: server-action
+      x-feature: features/settings/管理供應商.feature
+      responses:
+        '200': { description: 'ActionState；NOT_FOUND / PROVIDER_LOCKED' }
+
   /healthz:
     get:
       tags: [ops]
@@ -570,6 +588,7 @@ components:
         - SYSTEM_TASK_NOT_DELETABLE
         - QUOTE_NO_TAKEN
         - NO_MAIL_DOMAIN
+        - PROVIDER_LOCKED
 
     ActionOk:
       type: object

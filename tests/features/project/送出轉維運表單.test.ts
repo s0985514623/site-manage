@@ -10,6 +10,7 @@ const OWNER = 'owner@example.com'
 const domain: HandoverItemInput = {
   type: 'domain',
   identifier: 'qinghe.design',
+  provider: 'Gandi',
   expiresAt: '2027-11-16',
   priceAmount: '1200',
   billingCycle: 'yearly',
@@ -17,6 +18,7 @@ const domain: HandoverItemInput = {
 const hosting: HandoverItemInput = {
   type: 'hosting',
   identifier: '基本方案',
+  provider: 'A2',
   expiresAt: '2027-11-16',
   priceAmount: '6000',
   billingCycle: 'yearly',
@@ -92,6 +94,7 @@ describe('送出轉維運表單', () => {
         rows.map((s) => ({
           type: s.type,
           identifier: s.identifier,
+          provider: s.provider,
           expires_at: s.expiresAt,
           price_amount: Number(s.priceAmount),
           billing_cycle: s.billingCycle,
@@ -100,8 +103,8 @@ describe('送出轉維運表單', () => {
           source_project: s.sourceProjectId,
         })),
       ).toEqual([
-        { type: 'domain', identifier: 'qinghe.design', expires_at: '2027-11-16', price_amount: 1200, billing_cycle: 'yearly', status: 'active', renewal_state: 'upcoming', source_project: projectId },
-        { type: 'hosting', identifier: '基本方案', expires_at: '2027-11-16', price_amount: 6000, billing_cycle: 'yearly', status: 'active', renewal_state: 'upcoming', source_project: projectId },
+        { type: 'domain', identifier: 'qinghe.design', provider: 'Gandi', expires_at: '2027-11-16', price_amount: 1200, billing_cycle: 'yearly', status: 'active', renewal_state: 'upcoming', source_project: projectId },
+        { type: 'hosting', identifier: '基本方案', provider: 'A2', expires_at: '2027-11-16', price_amount: 6000, billing_cycle: 'yearly', status: 'active', renewal_state: 'upcoming', source_project: projectId },
       ])
       expect(fakeGoogleCalendar.events('網站到期管理')).toHaveLength(2)
     })

@@ -29,7 +29,7 @@ Feature: 送出轉維運表單
         | 青禾新官網   | new_site      | in_progress |                           |
         | 青禾新官網   | new_site      | completed   | 2026-11-10T10:00:00+08:00 |
 
-  Rule: 前置（參數）- 至少勾選一項；每項必填類型、識別名稱、到期日、售價；售價必須大於等於 0；計費週期預設每年
+  Rule: 前置（參數）- 至少勾選一項；每項必填類型、識別名稱、到期日、售價；售價必須大於等於 0；計費週期預設每年；供應商選填
 
     Scenario Outline: 服務項目資料不合法時操作失敗
       Given 系統中有以下專案：
@@ -94,11 +94,11 @@ Feature: 送出轉維運表單
         | name     | client | site | category | status    | start_date | due_date   | handover_completed_at |
         | 青禾新官網 | 青禾設計 |      | new_site | completed | 2026-11-01 | 2026-12-31 |                       |
       When 管理者送出專案 "青禾新官網" 的轉維運表單：
-        | type    | identifier    | expires_at | price_amount | billing_cycle |
-        | domain  | qinghe.design | 2027-11-16 | 1200         | yearly        |
-        | hosting | 基本方案        | 2027-11-16 | 6000         | yearly        |
+        | type    | identifier    | provider | expires_at | price_amount | billing_cycle |
+        | domain  | qinghe.design | Gandi    | 2027-11-16 | 1200         | yearly        |
+        | hosting | 基本方案        | A2       | 2027-11-16 | 6000         | yearly        |
       Then 網站 "青禾新官網" 應有以下服務項目：
-        | type    | identifier    | expires_at | price_amount | billing_cycle | status | renewal_state | source_project |
-        | domain  | qinghe.design | 2027-11-16 | 1200         | yearly        | active | upcoming      | 青禾新官網       |
-        | hosting | 基本方案        | 2027-11-16 | 6000         | yearly        | active | upcoming      | 青禾新官網       |
+        | type    | identifier    | provider | expires_at | price_amount | billing_cycle | status | renewal_state | source_project |
+        | domain  | qinghe.design | Gandi    | 2027-11-16 | 1200         | yearly        | active | upcoming      | 青禾新官網       |
+        | hosting | 基本方案        | A2       | 2027-11-16 | 6000         | yearly        | active | upcoming      | 青禾新官網       |
       And 「網站到期管理」日曆應有 2 個到期事件

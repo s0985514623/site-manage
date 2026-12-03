@@ -160,6 +160,7 @@ export async function submitHandoverAction(
     expiresAt: read(formData, `expiresAt_${t}`),
     priceAmount: read(formData, `price_${t}`),
     billingCycle: read(formData, `cycle_${t}`),
+    provider: read(formData, `provider_${t}`),
   }))
   const result = await submitHandover(
     id,

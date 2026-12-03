@@ -1,5 +1,5 @@
 {
-  "id": "52997607-d5ca-49cc-9cd5-6fd2cfcdc1aa",
+  "id": "2431ff88-c9ca-4389-a0ce-499af29b2948",
   "prevId": "e5c1660d-bc69-41a9-a69c-774f1f860113",
   "version": "7",
   "dialect": "postgresql",
@@ -1486,6 +1486,21 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "service_types": {
+          "name": "service_types",
+          "type": "service_type[]",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'"
+        },
+        "locked": {
+          "name": "locked",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         },
         "sort_order": {
           "name": "sort_order",

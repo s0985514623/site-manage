@@ -32,6 +32,7 @@ export const VIOLATION_TYPES = [
   'SYSTEM_TASK_NOT_DELETABLE',
   'QUOTE_NO_TAKEN',
   'NO_MAIL_DOMAIN',
+  'PROVIDER_LOCKED',
 ] as const
 export type ViolationType = (typeof VIOLATION_TYPES)[number]
 

@@ -373,6 +373,13 @@ export const plans = pgTable(
 export const providers = pgTable('providers', {
   id: uuid('id').primaryKey().defaultRandom(),
   name: text('name').notNull().unique(),
+  /** 適用的服務類型；空陣列 = 所有類型都列出 */
+  serviceTypes: serviceTypeEnum('service_types').array().notNull().default(sql`'{}'`),
+  /**
+   * 鎖定 = 不能改名、不能刪除。A2／Kinsta／路可被 site-ops skill 用名稱
+   * 判斷主機商（路可的共用 SFTP 密碼也靠名稱對應），改名 AI 就連不上。
+   */
+  locked: boolean('locked').notNull().default(false),
   sortOrder: integer('sort_order').notNull().default(0),
   createdAt: createdAt(),
   updatedAt: updatedAt(),

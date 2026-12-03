@@ -93,10 +93,14 @@
 - 無限創意正式站（Kinsta、同樣只有 SFTP）沒有併過來，仍走 `kinsta-sftp.sh`。
 
 ### 供應商下拉選單（2026-12-03 追加，分支 `feat/service-providers`）
-- 服務項目的「供應商」從自由輸入改成下拉選單，選項在設定頁「供應商」卡片新增／改名／排序／刪除（`providers` 表，migration 0010 種下主機 A2、Kinsta、路可與網域 Gandi、GoDaddy、Cloudflare、HiNet、精立，並把既有名稱的大小寫統一（`kinsta`→`Kinsta`、`godaddy`→`GoDaddy`…））。
+- 服務項目的「供應商」從自由輸入改成下拉選單，選項在設定頁「供應商」卡片新增／改名／排序／設定適用類型／刪除（`providers` 表，migration 0010）。
+- 預設：主機 A2、Kinsta、路可（**鎖定**），網域 Gandi、GoDaddy、Cloudflare（網域＋CDN）、HiNet、精立。migration 同時把既有名稱的大小寫統一（`kinsta`→`Kinsta`、`godaddy`→`GoDaddy`…）。上線前查過正式站主機供應商只有 A2／路可／kinsta，全部對得上。
 - `services.provider` **仍存名稱文字、不改 FK**：AI 助理 API 與三個 site-ops skill 靠名稱判斷主機商。改名時同一個 transaction 更新服務項目上的名稱；名稱不分大小寫不可重複。
+- **鎖定**（`providers.locked`）：A2、Kinsta、路可不能改名、不能刪除（`PROVIDER_LOCKED`），因為 skill 靠名稱辨認，路可的共用 SFTP 密碼也靠「路可」對應。排序與適用類型仍可改。
+- **適用類型**（`providers.service_types`，空 = 全部）：服務項目表單依目前選的類型只列出適用的供應商（`ProviderSelect` client 元件，跟著類型選單切換）。
 - 還有服務項目在用的供應商不能刪除（錯誤訊息帶項目數）。
-- 舊資料的供應商不在清單時，下拉選單多列一個「（不在清單）」選項，存檔不會被清掉；要正式納入就到設定頁新增同名供應商。
+- 目前的值不在清單或不適用該類型時，選單仍列出它（不在清單的標「（不在清單）」），存檔不會被清掉。
+- 轉維運表單每一列也有供應商選單（依該列類型過濾），建立的服務項目帶上供應商。
 
 ### 近況（2026-11-24 追加）
 - 專案頁與網站頁各有「近況」對話串：每則文字＋最多 10 張圖片（合計 10MB），依時間由舊到新、最新在最下面。

@@ -147,13 +147,44 @@ function ProviderForm({ provider }: { provider?: Provider }) {
         <Field
           label="名稱"
           required
-          hint={provider ? '改名會一併更新使用中的服務項目' : undefined}
+          hint={
+            provider?.locked
+              ? 'AI 助理用這個名稱判斷主機商，不能改名'
+              : provider
+                ? '改名會一併更新使用中的服務項目'
+                : undefined
+          }
         >
-          <Input name="name" required maxLength={50} defaultValue={provider?.name} />
+          <Input
+            name="name"
+            required
+            maxLength={50}
+            defaultValue={provider?.name}
+            readOnly={provider?.locked}
+          />
         </Field>
         <Field label="排序" hint="數字小的排前面">
           <Input name="sortOrder" type="number" defaultValue={provider?.sortOrder ?? 0} />
         </Field>
+        <fieldset className="sm:col-span-2">
+          <legend className="mb-1.5 text-sm font-medium">適用類型</legend>
+          <div className="flex flex-wrap gap-x-4 gap-y-2">
+            {Object.entries(SERVICE_TYPE_LABEL).map(([value, label]) => (
+              <label key={value} className="flex items-center gap-1.5 text-sm">
+                <input
+                  type="checkbox"
+                  name="serviceTypes"
+                  value={value}
+                  defaultChecked={provider?.serviceTypes.includes(value as Provider['serviceTypes'][number])}
+                />
+                {label}
+              </label>
+            ))}
+          </div>
+          <span className="mt-1 block text-xs text-muted">
+            服務項目選這些類型時才列出這個供應商；都不勾 = 所有類型都列出
+          </span>
+        </fieldset>
       </div>
     </ActionForm>
   )
@@ -614,7 +645,7 @@ export default async function SettingsPage({
 
       <Card
         title="供應商"
-        description="服務項目「供應商」下拉選單的選項。AI 助理用名稱判斷主機商（A2、Kinsta、路可），改名前先想一下"
+        description="服務項目「供應商」下拉選單的選項，依適用類型列出。A2、Kinsta、路可是 AI 助理判斷主機商用的，鎖定不能改名或刪除"
       >
         {providerRows.length === 0 ? (
           <EmptyState title="還沒有供應商" />
@@ -623,6 +654,7 @@ export default async function SettingsPage({
             <thead>
               <tr>
                 <Th>名稱</Th>
+                <Th>適用類型</Th>
                 <Th align="right">服務項目</Th>
                 <Th align="right">排序</Th>
                 <Th />
@@ -631,7 +663,19 @@ export default async function SettingsPage({
             <tbody>
               {providerRows.map((provider) => (
                 <tr key={provider.id} className="align-top hover:bg-surface-muted">
-                  <Td className="font-medium">{provider.name}</Td>
+                  <Td>
+                    <span className="font-medium">{provider.name}</span>
+                    {provider.locked && (
+                      <span className="ml-2">
+                        <Badge>鎖定</Badge>
+                      </span>
+                    )}
+                  </Td>
+                  <Td className="text-muted">
+                    {provider.serviceTypes.length === 0
+                      ? '全部'
+                      : provider.serviceTypes.map((t) => SERVICE_TYPE_LABEL[t]).join('、')}
+                  </Td>
                   <Td align="right" className="tabular text-muted">
                     {providerCount.get(provider.name) ?? 0}
                   </Td>
@@ -645,16 +689,18 @@ export default async function SettingsPage({
                       </summary>
                       <div className="mt-4 w-[28rem] max-w-full rounded-lg border border-border bg-surface-muted p-4 text-left">
                         <ProviderForm key={provider.updatedAt.toISOString()} provider={provider} />
-                        <div className="mt-5 border-t border-border pt-5">
-                          <ConfirmForm
-                            action={deleteProvider}
-                            label="刪除這個供應商"
-                            confirmLabel="確定刪除"
-                            message="還有服務項目在用的供應商無法刪除。"
-                          >
-                            <input type="hidden" name="id" value={provider.id} />
-                          </ConfirmForm>
-                        </div>
+                        {!provider.locked && (
+                          <div className="mt-5 border-t border-border pt-5">
+                            <ConfirmForm
+                              action={deleteProvider}
+                              label="刪除這個供應商"
+                              confirmLabel="確定刪除"
+                              message="還有服務項目在用的供應商無法刪除。"
+                            >
+                              <input type="hidden" name="id" value={provider.id} />
+                            </ConfirmForm>
+                          </div>
+                        )}
                       </div>
                     </details>
                   </Td>

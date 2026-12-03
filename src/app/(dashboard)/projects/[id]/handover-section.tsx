@@ -1,4 +1,5 @@
 import { ActionForm } from '@/components/action-form'
+import { ProviderSelect, type ProviderOption } from '@/components/provider-select'
 import { Card, Field, Input, Select } from '@/components/ui'
 import type { Project, Site } from '@/db/schema'
 import { CYCLE_LABEL, plusDays, today } from '@/lib/dates'
@@ -10,7 +11,13 @@ import { HANDOVER_TYPES } from '@/server/projects/handover-types'
  * 新網站專案完成後的轉維運表單：勾選要建立的服務項目，當下填好到期日與售價。
  * 售價留空的服務項目不會產生續約報價（會被略過），所以這裡設為必填。
  */
-export function HandoverSection({ project }: { project: Project & { site: Site | null } }) {
+export function HandoverSection({
+  project,
+  providerOptions,
+}: {
+  project: Project & { site: Site | null }
+  providerOptions: ProviderOption[]
+}) {
   const nextYear = plusDays(today(), 365)
   return (
     <Card
@@ -35,7 +42,7 @@ export function HandoverSection({ project }: { project: Project & { site: Site |
             {HANDOVER_TYPES.map((type) => (
               <fieldset
                 key={type}
-                className="grid items-end gap-3 rounded-lg border border-border p-3 sm:grid-cols-[auto_1fr_10rem_8rem_7rem]"
+                className="grid items-end gap-3 rounded-lg border border-border p-3 sm:grid-cols-[auto_1fr_9rem_10rem_8rem_7rem]"
               >
                 <label className="flex items-center gap-2 pb-2 text-sm font-medium">
                   <input type="checkbox" name={`include_${type}`} defaultChecked={type !== 'ssl'} />
@@ -46,6 +53,9 @@ export function HandoverSection({ project }: { project: Project & { site: Site |
                     name={`identifier_${type}`}
                     placeholder={type === 'domain' ? 'example.com.tw' : `${SERVICE_TYPE_LABEL[type]}方案`}
                   />
+                </Field>
+                <Field label="供應商">
+                  <ProviderSelect name={`provider_${type}`} type={type} options={providerOptions} />
                 </Field>
                 <Field label="到期日">
                   <Input type="date" name={`expiresAt_${type}`} defaultValue={nextYear} />

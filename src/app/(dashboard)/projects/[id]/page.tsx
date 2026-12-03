@@ -30,6 +30,7 @@ import {
   updateProjectStatusAction,
 } from '@/server/actions/projects'
 import { listMilestones } from '@/server/projects/milestones'
+import { listProviderOptions } from '@/server/providers'
 import { projectFormOptions } from '@/server/projects/options'
 import { CATEGORY_LABEL, handoverRequired, STATUS_LABEL } from '@/server/projects/projects'
 import { displayQuoteStatus, QUOTE_DISPLAY_LABEL } from '@/lib/quote-display'
@@ -86,16 +87,17 @@ export default async function ProjectDetailPage({ params }: PageProps<'/projects
   const project = await getProject(id)
   if (!project) notFound()
 
-  const [milestones, options, projectQuotes] = await Promise.all([
+  const showHandover = handoverRequired(project)
+  const [milestones, options, projectQuotes, providerOptions] = await Promise.all([
     listMilestones(project.id),
     projectFormOptions(),
     db.query.quotes.findMany({
       where: eq(quotes.projectId, project.id),
       orderBy: [desc(quotes.createdAt)],
     }),
+    showHandover ? listProviderOptions() : Promise.resolve([]),
   ])
   const now = today()
-  const showHandover = handoverRequired(project)
 
   return (
     <div className="space-y-6">
@@ -131,7 +133,7 @@ export default async function ProjectDetailPage({ params }: PageProps<'/projects
         }
       />
 
-      {showHandover && <HandoverSection project={project} />}
+      {showHandover && <HandoverSection project={project} providerOptions={providerOptions} />}
 
       <Card title="狀態">
         <div className="p-5">
