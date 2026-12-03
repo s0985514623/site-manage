@@ -64,6 +64,13 @@ sftp-run.sh example.com.tw 'get public_html/wp-content/debug.log <本機暫存�
 ```
 
 每家主機的目錄結構不同（`public_html`、`www`、`httpdocs`、網域名稱資料夾…），**第一次連先 `ls` 找出網站根目錄，不要猜路徑**。
+
+已知的網站根目錄：
+
+| 網站 | 根目錄 | 備註 |
+|---|---|---|
+| BCST-BLOG、51Talk 部落格、台中手機館 | `/html` | 登入後就在這裡 |
+| WM健康計劃主機 | `/data` | 登入後落在 `/config`（SSH 設定），要先 `cd /data`；Docker 架設（有 `wp-config-docker.php`） |
 下載的檔案放在本機的暫存資料夾，不要放進專案目錄；看完 log 或設定檔後不要把帳密、金鑰貼進對話。
 
 ## 3. 能做與不能做
