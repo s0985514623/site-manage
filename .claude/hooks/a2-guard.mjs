@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * PreToolUse hook：守住對客戶主機（A2、Kinsta）的遠端指令。
- * （檔名沿用 a2-guard，Kinsta 是後來加入的。）
+ * PreToolUse hook：守住對客戶主機（A2、Kinsta、只有 SFTP 的網站）的遠端指令。
+ * （檔名沿用 a2-guard，Kinsta 與 SFTP 網站是後來加入的。）
  *
  * - 指令會連到客戶主機，且含有無法挽回的破壞性操作 → 直接拒絕（deny）
  * - 指令會連到客戶主機（其餘情況）→ 一律要使用者確認（ask），不論權限模式
@@ -34,8 +34,18 @@ const A2_MARKER = /(^|[\s'"@=:/\\])a2([\s:'"]|$)|a2_hosting|a2hosting|a2hosted|\
 const KINSTA_MARKER = /kinsta/i
 // kinsta-ssh.sh / kinsta-sftp.sh 是包了一層的 ssh / sftp（帶密碼登入用），同樣要攔
 const KINSTA_WRAPPER = /kinsta-(ssh|sftp)\.sh/i
-if (!REMOTE_TOOL.test(command) && !KINSTA_WRAPPER.test(command)) process.exit(0)
-const target = A2_MARKER.test(command) ? 'A2' : KINSTA_MARKER.test(command) ? 'Kinsta' : null
+// sftp-run.sh：只能用 SFTP 維護的網站（例如路可），連線資訊取自 site-manager
+const SFTP_WRAPPER = /sftp-run\.sh/i
+if (!REMOTE_TOOL.test(command) && !KINSTA_WRAPPER.test(command) && !SFTP_WRAPPER.test(command)) {
+  process.exit(0)
+}
+const target = A2_MARKER.test(command)
+  ? 'A2'
+  : KINSTA_MARKER.test(command)
+    ? 'Kinsta'
+    : SFTP_WRAPPER.test(command)
+      ? 'SFTP 網站'
+      : null
 if (!target) process.exit(0)
 
 /** 無法挽回的操作：[判斷式, 說明] */
@@ -54,6 +64,11 @@ const DESTRUCTIVE = [
 ]
 
 const hits = DESTRUCTIVE.filter(([re]) => re.test(command)).map(([, label]) => label)
+
+// SFTP 沒有 shell，也沒有備份可退：萬用字元刪除一次可以清掉整個資料夾
+if (target === 'SFTP 網站' && /\brm\s+[^;\n'"]*[*?]/i.test(command)) {
+  hits.push('SFTP rm 搭配萬用字元')
+}
 
 // search-replace 一定要先乾跑
 if (/\bsearch-replace\b/i.test(command) && !/--dry-run\b/i.test(command)) {

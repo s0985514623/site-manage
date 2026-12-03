@@ -6,13 +6,16 @@
       "Bash(bash .claude/skills/a2-site-ops/scripts/a2-check.sh *)",
       "Bash(bash .claude/skills/kinsta-site-ops/scripts/kinsta-sites.sh)",
       "Bash(bash .claude/skills/kinsta-site-ops/scripts/kinsta-sites.sh *)",
-      "Bash(bash .claude/skills/kinsta-site-ops/scripts/kinsta-check.sh *)"
+      "Bash(bash .claude/skills/kinsta-site-ops/scripts/kinsta-check.sh *)",
+      "Bash(bash .claude/skills/sftp-site-ops/scripts/sftp-sites.sh)",
+      "Bash(bash .claude/skills/sftp-site-ops/scripts/sftp-sites.sh *)"
     ],
     "ask": [
       "Bash(bash .claude/skills/a2-site-ops/scripts/a2-backup.sh *)",
       "Bash(bash .claude/skills/kinsta-site-ops/scripts/kinsta-backup.sh *)",
       "Bash(bash .claude/skills/kinsta-site-ops/scripts/kinsta-ssh.sh *)",
       "Bash(bash .claude/skills/kinsta-site-ops/scripts/kinsta-sftp.sh *)",
+      "Bash(bash .claude/skills/sftp-site-ops/scripts/sftp-run.sh *)",
       "Bash(ssh *)",
       "Bash(scp *)",
       "Bash(sftp *)",
