@@ -13,6 +13,11 @@ beforeEach(async () => {
     { name: 'A2', sortOrder: 1 },
     { name: 'Kinsta', sortOrder: 2 },
     { name: '路可', sortOrder: 3 },
+    { name: 'Gandi', sortOrder: 4 },
+    { name: 'GoDaddy', sortOrder: 5 },
+    { name: 'Cloudflare', sortOrder: 6 },
+    { name: 'HiNet', sortOrder: 7 },
+    { name: '精立', sortOrder: 8 },
   ])
 })
 
@@ -40,20 +45,20 @@ async function 官網主機項目供應商為(provider: string) {
 }
 
 describe('管理供應商', () => {
-  it('系統預設提供三個供應商', async () => {
-    expect(await 選單()).toEqual(['A2', 'Kinsta', '路可'])
+  it('系統預設提供八個供應商', async () => {
+    expect(await 選單()).toEqual(['A2', 'Kinsta', '路可', 'Gandi', 'GoDaddy', 'Cloudflare', 'HiNet', '精立'])
   })
 
   it('名稱與既有供應商只差大小寫時新增失敗', async () => {
     const r = await saveProvider({}, form({ name: 'kinsta' }))
     expect(r.violationType).toBe('INVALID_ARGUMENT')
-    expect(await 選單()).toEqual(['A2', 'Kinsta', '路可'])
+    expect(await 選單()).toEqual(['A2', 'Kinsta', '路可', 'Gandi', 'GoDaddy', 'Cloudflare', 'HiNet', '精立'])
   })
 
   it('新增供應商後出現在選單', async () => {
-    const r = await saveProvider({}, form({ name: 'Gandi', sortOrder: '4' }))
+    const r = await saveProvider({}, form({ name: 'Namecheap', sortOrder: '9' }))
     expect(r.ok).toBe(true)
-    expect(await 選單()).toEqual(['A2', 'Kinsta', '路可', 'Gandi'])
+    expect(await 選單()).toEqual([...['A2', 'Kinsta', '路可', 'Gandi', 'GoDaddy', 'Cloudflare', 'HiNet', '精立'], 'Namecheap'])
   })
 
   it('供應商改名後服務項目跟著改', async () => {
@@ -78,6 +83,6 @@ describe('管理供應商', () => {
   it('沒有服務項目在用時可以刪除', async () => {
     const r = await deleteProvider({}, form({ id: await 供應商id('Kinsta') }))
     expect(r.ok).toBe(true)
-    expect(await 選單()).toEqual(['A2', '路可'])
+    expect(await 選單()).toEqual(['A2', 'Kinsta', '路可', 'Gandi', 'GoDaddy', 'Cloudflare', 'HiNet', '精立'].filter((n) => n !== 'Kinsta'))
   })
 })
