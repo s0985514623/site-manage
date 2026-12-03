@@ -1,4 +1,4 @@
-import { asc } from 'drizzle-orm'
+import { asc, sql } from 'drizzle-orm'
 
 import { ActionForm, ConfirmForm, Disclosure } from '@/components/action-form'
 import {
@@ -17,7 +17,7 @@ import {
   Th,
 } from '@/components/ui'
 import { db } from '@/db'
-import { plans, type Plan } from '@/db/schema'
+import { plans, providers, services, type Plan, type Provider } from '@/db/schema'
 import { CYCLE_LABEL } from '@/lib/dates'
 import { env, features } from '@/lib/env'
 import { SERVICE_TYPE_LABEL } from '@/lib/labels'
@@ -28,6 +28,7 @@ import { TAX_MODE_LABEL, formatMoney } from '@/lib/money'
 import { calendarStatus } from '@/lib/gcal'
 import { getSettings } from '@/lib/settings'
 import { deletePlan, savePlan } from '@/server/actions/plans'
+import { deleteProvider, saveProvider } from '@/server/actions/providers'
 import {
   deleteStampAction,
   saveSendingSettings,
@@ -129,6 +130,30 @@ function PlanForm({ plan }: { plan?: Plan }) {
             hint="停用後不會出現在新增服務項目的選單，但既有項目的規格說明保留"
           />
         </div>
+      </div>
+    </ActionForm>
+  )
+}
+
+function ProviderForm({ provider }: { provider?: Provider }) {
+  return (
+    <ActionForm
+      action={saveProvider}
+      submitLabel={provider ? '儲存' : '新增供應商'}
+      resetOnSuccess={!provider}
+    >
+      {provider && <input type="hidden" name="id" value={provider.id} />}
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field
+          label="名稱"
+          required
+          hint={provider ? '改名會一併更新使用中的服務項目' : undefined}
+        >
+          <Input name="name" required maxLength={50} defaultValue={provider?.name} />
+        </Field>
+        <Field label="排序" hint="數字小的排前面">
+          <Input name="sortOrder" type="number" defaultValue={provider?.sortOrder ?? 0} />
+        </Field>
       </div>
     </ActionForm>
   )
@@ -251,14 +276,20 @@ export default async function SettingsPage({
   const gcalDetail =
     typeof params.detail === 'string' ? params.detail : undefined
 
-  const [config, planRows, gcal, stampFiles, tasks, agentToken] = await Promise.all([
+  const [config, planRows, gcal, stampFiles, tasks, agentToken, providerRows, providerUsage] = await Promise.all([
     getSettings(),
     db.query.plans.findMany({ orderBy: [asc(plans.sortOrder), asc(plans.name)] }),
     calendarStatus(),
     stampStatus(),
     listScheduledTasks(),
     agentTokenStatus(),
+    db.query.providers.findMany({ orderBy: [asc(providers.sortOrder), asc(providers.name)] }),
+    db
+      .select({ name: services.provider, n: sql<number>`count(*)::int` })
+      .from(services)
+      .groupBy(services.provider),
   ])
+  const providerCount = new Map(providerUsage.map((r) => [r.name, r.n]))
 
   return (
     <div className="space-y-6">
@@ -577,6 +608,64 @@ export default async function SettingsPage({
         <div className="border-t border-border p-5">
           <Disclosure label="新增方案">
             <PlanForm />
+          </Disclosure>
+        </div>
+      </Card>
+
+      <Card
+        title="供應商"
+        description="服務項目「供應商」下拉選單的選項。AI 助理用名稱判斷主機商（A2、Kinsta、路可），改名前先想一下"
+      >
+        {providerRows.length === 0 ? (
+          <EmptyState title="還沒有供應商" />
+        ) : (
+          <Table>
+            <thead>
+              <tr>
+                <Th>名稱</Th>
+                <Th align="right">服務項目</Th>
+                <Th align="right">排序</Th>
+                <Th />
+              </tr>
+            </thead>
+            <tbody>
+              {providerRows.map((provider) => (
+                <tr key={provider.id} className="align-top hover:bg-surface-muted">
+                  <Td className="font-medium">{provider.name}</Td>
+                  <Td align="right" className="tabular text-muted">
+                    {providerCount.get(provider.name) ?? 0}
+                  </Td>
+                  <Td align="right" className="tabular text-muted">
+                    {provider.sortOrder}
+                  </Td>
+                  <Td align="right">
+                    <details>
+                      <summary className="cursor-pointer list-none text-sm text-accent hover:underline">
+                        編輯
+                      </summary>
+                      <div className="mt-4 w-[28rem] max-w-full rounded-lg border border-border bg-surface-muted p-4 text-left">
+                        <ProviderForm key={provider.updatedAt.toISOString()} provider={provider} />
+                        <div className="mt-5 border-t border-border pt-5">
+                          <ConfirmForm
+                            action={deleteProvider}
+                            label="刪除這個供應商"
+                            confirmLabel="確定刪除"
+                            message="還有服務項目在用的供應商無法刪除。"
+                          >
+                            <input type="hidden" name="id" value={provider.id} />
+                          </ConfirmForm>
+                        </div>
+                      </div>
+                    </details>
+                  </Td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        )}
+        <div className="border-t border-border p-5">
+          <Disclosure label="新增供應商">
+            <ProviderForm />
           </Disclosure>
         </div>
       </Card>

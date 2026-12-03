@@ -21,7 +21,7 @@ import {
 import { UpdateThread } from '@/components/update-thread'
 import { UploadQuoteForm } from '@/components/upload-quote-form'
 import { db } from '@/db'
-import { plans, quotes, services, sites, type Plan } from '@/db/schema'
+import { plans, providers, quotes, services, sites, type Plan } from '@/db/schema'
 import { CYCLE_LABEL, advanceByCycle, daysUntil, formatTw, type BillingCycle } from '@/lib/dates'
 import {
   RENEWAL_STATE_LABEL,
@@ -60,11 +60,18 @@ function ServiceForm({
   siteId,
   service,
   planOptions,
+  providerNames,
 }: {
   siteId: string
   service?: typeof services.$inferSelect
   planOptions: Plan[]
+  providerNames: string[]
 }) {
+  // 舊資料的供應商不在清單裡時（例如 Gandi），照樣列出來，存檔才不會被清掉
+  const currentProvider = service?.provider ?? ''
+  const legacyProvider =
+    currentProvider && !providerNames.includes(currentProvider) ? currentProvider : null
+
   return (
     <ActionForm
       action={saveService}
@@ -103,12 +110,18 @@ function ServiceForm({
           />
         </Field>
 
-        <Field label="供應商">
-          <Input
-            name="provider"
-            defaultValue={service?.provider ?? ''}
-            placeholder="Gandi / Cloudflare / 中華電信"
-          />
+        <Field label="供應商" hint="選單在「設定 → 供應商」新增">
+          <Select name="provider" defaultValue={currentProvider}>
+            <option value="">未指定</option>
+            {providerNames.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+            {legacyProvider && (
+              <option value={legacyProvider}>{legacyProvider}（不在清單）</option>
+            )}
+          </Select>
         </Field>
         <Field label="註冊商帳號" hint="這個項目掛在誰的帳號下">
           <Input
@@ -349,7 +362,7 @@ export default async function SiteDetailPage({
 }: PageProps<'/sites/[id]'>) {
   const { id } = await params
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound()
-  const [site, planOptions, siteQuotes] = await Promise.all([
+  const [site, planOptions, siteQuotes, providerRows] = await Promise.all([
     getSiteDetail(id),
     db.query.plans.findMany({
       where: eq(plans.active, true),
@@ -360,8 +373,12 @@ export default async function SiteDetailPage({
       orderBy: [desc(quotes.issueDate), desc(quotes.createdAt)],
       limit: 20,
     }),
+    db.query.providers.findMany({
+      orderBy: [asc(providers.sortOrder), asc(providers.name)],
+    }),
   ])
   if (!site) notFound()
+  const providerNames = providerRows.map((p) => p.name)
 
   const billable = site.services.filter(
     (s) => s.isOurs && s.status === 'active',
@@ -518,6 +535,7 @@ export default async function SiteDetailPage({
                             siteId={site.id}
                             service={service}
                             planOptions={planOptions}
+                            providerNames={providerNames}
                           />
 
                           <div className="mt-5 space-y-4 border-t border-border pt-5">
@@ -669,7 +687,11 @@ export default async function SiteDetailPage({
 
         <div className="border-t border-border p-5">
           <Disclosure label="新增服務項目">
-            <ServiceForm siteId={site.id} planOptions={planOptions} />
+            <ServiceForm
+              siteId={site.id}
+              planOptions={planOptions}
+              providerNames={providerNames}
+            />
           </Disclosure>
         </div>
       </Card>

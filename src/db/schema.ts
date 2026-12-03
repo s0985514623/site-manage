@@ -364,6 +364,20 @@ export const plans = pgTable(
   (t) => [index('plans_sort_idx').on(t.sortOrder)],
 )
 
+/**
+ * 供應商選單（A2、Kinsta、路可…），在設定頁維護。
+ *
+ * services.provider 仍存名稱文字、不改成 FK：AI 助理 API 與 site-ops skill
+ * 都靠名稱比對主機商。改名時一併更新服務項目上的名稱。
+ */
+export const providers = pgTable('providers', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  name: text('name').notNull().unique(),
+  sortOrder: integer('sort_order').notNull().default(0),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+})
+
 /* ------------------------------------------------------------------ */
 /* 服務項目（核心表：所有「會到期的東西」）                                  */
 /* ------------------------------------------------------------------ */
@@ -1219,6 +1233,7 @@ export type Credential = typeof credentials.$inferSelect
 export type Approval = typeof approvals.$inferSelect
 export type QuoteAttachment = typeof quoteAttachments.$inferSelect
 export type Plan = typeof plans.$inferSelect
+export type Provider = typeof providers.$inferSelect
 export type NewPlan = typeof plans.$inferInsert
 export type Settings = typeof settings.$inferSelect
 export type Notification = typeof notifications.$inferSelect
