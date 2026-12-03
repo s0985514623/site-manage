@@ -117,6 +117,20 @@ describe('AI 助理查詢網站清單', () => {
     ])
   })
 
+  it('有填主機 IP 的網站回傳 SFTP 連線資訊，沒填的為空', async () => {
+    const token = await 管理者已產生AI助理權杖()
+    await db
+      .update(sites)
+      .set({ sftpHost: '203.0.113.10', sftpPort: 2222, sftpUser: 'komori' })
+      .where(eq(sites.name, '小森咖啡官網'))
+
+    const r = await 查詢網站清單(token)
+    expect(r.sites.map((s) => [s.name, s.sftp])).toEqual([
+      ['小森咖啡官網', { host: '203.0.113.10', port: 2222, username: 'komori' }],
+      ['小森咖啡訂位', null],
+    ])
+  })
+
   it('回應列出登入入口但不含密碼', async () => {
     const token = await 管理者已產生AI助理權杖()
     await 有服務項目('小森咖啡官網', {

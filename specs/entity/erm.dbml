@@ -97,6 +97,9 @@ Table sites {
   name         text        [not null]
   primary_url  text
   staging_url  text        [note: '[NEW] 測試站網址；沒有測試站留空']
+  sftp_host    text        [note: '[NEW] 只能用 SFTP 維護的主機（例如路可）的 IP；每個網站可能不同']
+  sftp_port    integer     [note: '[NEW] SFTP 埠號，1–65535']
+  sftp_user    text        [note: '[NEW] SFTP 帳號；密碼不存這裡']
   status       site_status [not null, default: 'live']
   Note: '網站（其餘欄位不變，略）。轉維運時若專案未綁網站，以 status = live 新建'
 }

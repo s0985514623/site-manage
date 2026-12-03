@@ -404,6 +404,13 @@ export default async function SiteDetailPage({
               </a>
             )}
             {site.cmsType && <span>{site.cmsType}</span>}
+            {site.sftpHost && (
+              <span className="font-mono text-xs">
+                SFTP {site.sftpUser ? `${site.sftpUser}@` : ''}
+                {site.sftpHost}
+                {site.sftpPort ? `:${site.sftpPort}` : ''}
+              </span>
+            )}
           </span>
         }
       />
@@ -747,6 +754,31 @@ export default async function SiteDetailPage({
                   name="stagingUrl"
                   type="url"
                   defaultValue={site.stagingUrl ?? ''}
+                />
+              </Field>
+              <Field
+                label="主機 IP（SFTP）"
+                hint="只能用 SFTP 維護的主機（例如路可）才需要填"
+              >
+                <Input
+                  name="sftpHost"
+                  placeholder="203.0.113.10"
+                  defaultValue={site.sftpHost ?? ''}
+                />
+              </Field>
+              <Field label="SFTP 埠號" hint="選填，留空就用預設的 22">
+                <Input
+                  name="sftpPort"
+                  inputMode="numeric"
+                  placeholder="22"
+                  defaultValue={site.sftpPort?.toString() ?? ''}
+                />
+              </Field>
+              <Field label="SFTP 帳號" hint="密碼不存這裡">
+                <Input
+                  name="sftpUser"
+                  autoComplete="off"
+                  defaultValue={site.sftpUser ?? ''}
                 />
               </Field>
               <Field label="CMS / 平台">

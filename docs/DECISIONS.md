@@ -81,6 +81,14 @@
 - Kinsta 每個網站、每個環境各一組連線，記在 `~/.ssh/config`，別名 `kinsta-<站名>`（測試站加 `-stg`）。新增網站＝使用者貼 MyKinsta 的 SSH 指令。已接：時時醫美（`kinsta-shishibeauty`）、築苗園區（`kinsta-newdream`）、晶好購（`kinsta-silkslife`、`kinsta-silkslife-stg`）、無限創意測試站（`kinsta-williamwong5-stg`）。**無限創意正式站（`kinsta-williamwong5`）只有 SFTP**：對方只給帳號密碼，登入後不能跑指令（實測 `exec request failed`），所以只能傳檔，健檢／備份／WP-CLI／清快取都做不到，這類工作先在它的測試站做。使用者決定把密碼存在主 checkout 的 `.env.local`（`KINSTA_SSH_PASSWORD_WILLIAMWONG5`，明文、git 忽略），由 `kinsta-askpass.sh` 交給 ssh；臨時指令一律走 `kinsta-ssh.sh`／`kinsta-sftp.sh`。
 - 攔截 hook 沿用 `.claude/hooks/a2-guard.mjs`（檔名沒改），靠指令裡的 `kinsta` 字樣辨認，所以連 Kinsta 一律用別名、不直接打 IP。
 
+### 只有 SFTP 的網站：路可（2026-12-03 追加）
+- 路可主機只開放 SFTP（能傳檔、不能跑指令），而且**每個網站的 IP 不一定相同**，所以連線資訊記在「網站」上而不是主機商上。
+- 網站新增三個選填欄位（migration 0009）：`sites.sftp_host`（主機 IP）、`sftp_port`、`sftp_user`。表單驗證：填了埠號或帳號就要有 IP；埠號 1–65535。
+- `/api/agent/sites` 每個網站多回 `sftp: { host, port, username } | null`。**密碼仍然不進 API**（使用者決定，維持先前「API 不含任何密碼」）：放主 checkout 的 `.env.local`，一站一行 `SFTP_PASSWORD_<網域大寫，非英數換成 _>`。
+- `sftp-site-ops` skill（`.claude/skills/sftp-site-ops/`）：`sftp-sites.sh` 列出有填 SFTP 的網站與密碼是否已設定（自動放行、不連主機）；`sftp-run.sh <網域> '<指令>'` 執行 SFTP 批次（每次確認，`rm` 搭配萬用字元直接拒絕）。新增路可網站＝在系統填三個欄位＋`.env.local` 加一行密碼，不用改 `~/.ssh/config`。
+- 沒有測試站也沒有還原點：改檔前先下載原檔留底，要換掉的資料夾先改名成 `.bak-<日期>`。
+- 無限創意正式站（Kinsta、同樣只有 SFTP）沒有併過來，仍走 `kinsta-sftp.sh`。
+
 ### 近況（2026-11-24 追加）
 - 專案頁與網站頁各有「近況」對話串：每則文字＋最多 10 張圖片（合計 10MB），依時間由舊到新、最新在最下面。
 - 圖片只收 JPG／PNG／WebP（瀏覽器能直接顯示）；送出前在瀏覽器把大圖縮到長邊 1920px 的 JPEG。可貼上、拖曳圖片，Ctrl+Enter 送出。

@@ -53,6 +53,15 @@ Feature: AI 助理查詢網站清單
         | 小森咖啡官網 | https://staging.komori.example |
         | 小森咖啡訂位 |                                |
 
+    Example: 有填主機 IP 的網站回傳 SFTP 連線資訊，沒填的為空
+      Given 管理者已產生 AI 助理權杖
+      And 網站 "小森咖啡官網" 的 SFTP 連線為主機 "203.0.113.10"、埠號 2222、帳號 "komori"
+      When AI 助理以正確權杖查詢網站清單
+      Then 回應的網站清單應為：
+        | name         | sftp_host    | sftp_port | sftp_username |
+        | 小森咖啡官網 | 203.0.113.10 | 2222      | komori        |
+        | 小森咖啡訂位 |              |           |               |
+
   Rule: 後置（回應）- 登入憑證只回用途、網址與帳號，不含密碼
 
     Example: 回應列出登入入口但不含密碼

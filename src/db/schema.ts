@@ -226,6 +226,14 @@ export const sites = pgTable(
     primaryUrl: text('primary_url'),
     /** 測試站網址。沒有測試站的網站（多數共享主機）留空 */
     stagingUrl: text('staging_url'),
+    /**
+     * SFTP 連線資訊（選填）。給只能用 SFTP 維護的主機（例如路可）：
+     * 同一家主機商每個網站的 IP 不一定相同，所以記在網站上而不是主機商上。
+     * 密碼不存這裡。
+     */
+    sftpHost: text('sftp_host'),
+    sftpPort: integer('sftp_port'),
+    sftpUser: text('sftp_user'),
     cmsType: text('cms_type'), // WordPress / Shopify / 靜態站 ...
     status: siteStatusEnum('status').notNull().default('live'),
     /** A 記錄指向哪台主機、MX 指向哪、是否走 Cloudflare — 換主機時能省半天 */

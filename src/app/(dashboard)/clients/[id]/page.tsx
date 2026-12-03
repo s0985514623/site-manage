@@ -216,6 +216,18 @@ export default async function ClientDetailPage({
                 <Field label="測試站網址" hint="沒有測試站就留空">
                   <Input name="stagingUrl" type="url" />
                 </Field>
+                <Field
+                  label="主機 IP（SFTP）"
+                  hint="只能用 SFTP 維護的主機（例如路可）才需要填"
+                >
+                  <Input name="sftpHost" placeholder="203.0.113.10" />
+                </Field>
+                <Field label="SFTP 埠號" hint="選填，留空就用預設的 22">
+                  <Input name="sftpPort" inputMode="numeric" placeholder="22" />
+                </Field>
+                <Field label="SFTP 帳號" hint="密碼不存這裡">
+                  <Input name="sftpUser" autoComplete="off" />
+                </Field>
                 <Field label="CMS / 平台">
                   <Input name="cmsType" placeholder="WordPress" />
                 </Field>

@@ -21,6 +21,11 @@ export type AgentSite = {
   url: string | null
   /** 沒有測試站時為 null：這種網站的變更只能直接動正式站 */
   stagingUrl: string | null
+  /**
+   * 只能用 SFTP 維護的網站（例如路可）的連線資訊；沒填主機 IP 時為 null。
+   * 密碼不在這裡，由操作的人放在自己電腦上。
+   */
+  sftp: { host: string; port: number | null; username: string | null } | null
   cms: string | null
   dnsNote: string | null
   /** 使用中的主機服務項目；provider 即主機商（A2、Kinsta…） */
@@ -62,6 +67,9 @@ export async function listSitesForAgent(): Promise<AgentSite[]> {
     status: site.status,
     url: site.primaryUrl,
     stagingUrl: site.stagingUrl,
+    sftp: site.sftpHost
+      ? { host: site.sftpHost, port: site.sftpPort, username: site.sftpUser }
+      : null,
     cms: site.cmsType,
     dnsNote: site.dnsNote,
     hosting: site.services

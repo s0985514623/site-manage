@@ -477,7 +477,8 @@ paths:
       responses:
         '200':
           description: >-
-            { sites: [{ id, name, client, status, url, stagingUrl, cms, dnsNote,
+            { sites: [{ id, name, client, status, url, stagingUrl,
+            sftp: { host, port, username } | null, cms, dnsNote,
             hosting: [{ name, provider, account }], logins: [{ label, url, username }],
             monitor: { enabled, up, consecutiveFailures } }] }。不含任何密碼
         '401':
