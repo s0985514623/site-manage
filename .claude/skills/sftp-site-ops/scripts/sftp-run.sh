@@ -16,10 +16,12 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 sftp_fetch_sites "$TMP/sites.json"
 
-# 網域 → host|port|user|網站名稱（網域必須剛好對到一個網站）
+# 網域 → host|port|user|主機商共用密碼的變數名|網站名稱（網域必須剛好對到一個網站）
 CONN="$(PYTHONIOENCODING=utf-8 "$(sftp_python)" - "$TMP/sites.json" "$DOMAIN" <<'EOF'
-import json, re, sys
+import json, os, re, sys
 from urllib.parse import urlparse
+
+shared = dict(x.split('=', 1) for x in os.environ.get('SFTP_SHARED_KEYS', '').split(',') if '=' in x)
 
 def host(u):
     if not u: return ''
@@ -41,14 +43,21 @@ if not c.get('username'):
 for v in (c['host'], c['username']):
     if not re.fullmatch(r'[A-Za-z0-9._:@-]+', v):
         sys.exit(f'連線資訊含有不允許的字元：{v}')
-print(f"{c['host']}|{c.get('port') or 22}|{c['username']}|{s['name']}")
+common = ','.join(shared[h['provider']] for h in s['hosting'] if h.get('provider') in shared)
+print(f"{c['host']}|{c.get('port') or 22}|{c['username']}|{common}|{s['name']}")
 EOF
 )"
-IFS='|' read -r HOST PORT USER_NAME SITE_NAME <<< "$CONN"
+IFS='|' read -r HOST PORT USER_NAME SHARED SITE_NAME <<< "$CONN"
 
-KEY="$(sftp_password_key "${DOMAIN#www.}")"
-sftp_env_get "$KEY" >/dev/null || {
-  echo "找不到「$SITE_NAME」的 SFTP 密碼。請在專案的 .env.local 加一行：$KEY='密碼'" >&2
+# 先找這個網站專用的密碼，沒有再用主機商共用的
+SITE_KEY="$(sftp_password_key "${DOMAIN#www.}")"
+KEY=""
+for k in "$SITE_KEY" ${SHARED//,/ }; do
+  [[ "$k" =~ ^[A-Z0-9_]+$ ]] || continue
+  if sftp_env_get "$k" >/dev/null; then KEY="$k"; break; fi
+done
+[[ -n "$KEY" ]] || {
+  echo "找不到「$SITE_NAME」的 SFTP 密碼。請在專案的 .env.local 加一行：$SITE_KEY='密碼'${SHARED:+（或主機商共用的 $SHARED）}" >&2
   exit 1
 }
 

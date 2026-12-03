@@ -2,8 +2,12 @@
 # 共用函式，給同目錄的腳本 source。不要直接執行。
 #
 # 連線資訊（主機 IP、埠號、帳號）來自 site-manager 的 /api/agent/sites（每個網站的 sftp 欄位）；
-# 密碼不在 site-manager，放在專案 .env.local：SFTP_PASSWORD_<網域大寫，非英數換成 _>。
-#   例：example.com.tw → SFTP_PASSWORD_EXAMPLE_COM_TW
+# 密碼不在 site-manager，放在專案 .env.local，依序找：
+#   1. 該網站專用：SFTP_PASSWORD_<網域大寫，非英數換成 _>，例：example.com.tw → SFTP_PASSWORD_EXAMPLE_COM_TW
+#   2. 主機商共用：同一家主機商的網站用同一組密碼時，見下面的 SFTP_SHARED_KEYS
+
+# 主機商共用密碼的變數名。格式：主機商=變數名，多筆以逗號分隔；主機商名稱要和 site-manager 的一樣
+export SFTP_SHARED_KEYS="${SFTP_SHARED_KEYS:-路可=LUKE_SERVICE_SFTP_PASSWORD}"
 
 _SFTP_SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # 專案根目錄 = scripts 往上四層（.claude/skills/sftp-site-ops/scripts）

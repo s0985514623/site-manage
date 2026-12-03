@@ -86,6 +86,7 @@
 - 網站新增三個選填欄位（migration 0009）：`sites.sftp_host`（主機 IP）、`sftp_port`、`sftp_user`。表單驗證：填了埠號或帳號就要有 IP；埠號 1–65535。
 - `/api/agent/sites` 每個網站多回 `sftp: { host, port, username } | null`。**密碼仍然不進 API**（使用者決定，維持先前「API 不含任何密碼」）：放主 checkout 的 `.env.local`，一站一行 `SFTP_PASSWORD_<網域大寫，非英數換成 _>`。
 - `sftp-site-ops` skill（`.claude/skills/sftp-site-ops/`）：`sftp-sites.sh` 列出有填 SFTP 的網站與密碼是否已設定（自動放行、不連主機）；`sftp-run.sh <網域> '<指令>'` 執行 SFTP 批次（每次確認，`rm` 搭配萬用字元直接拒絕）。新增路可網站＝在系統填三個欄位＋`.env.local` 加一行密碼，不用改 `~/.ssh/config`。
+- **路可各站統一一組密碼**（使用者決定，2026-12-03）：`.env.local` 的 `LUKE_SERVICE_SFTP_PASSWORD`。腳本先找該網站專用的 `SFTP_PASSWORD_<網域>`，沒有才用主機商共用的；靠 site-manager 的主機商名稱「路可」比對，所以路可網站的主機服務項目要把主機商填對。已實測 BCST-BLOG（`ren@45.250.255.229`，網站根目錄 `/html`）可連。
 - 沒有測試站也沒有還原點：改檔前先下載原檔留底，要換掉的資料夾先改名成 `.bak-<日期>`。
 - 無限創意正式站（Kinsta、同樣只有 SFTP）沒有併過來，仍走 `kinsta-sftp.sh`。
 

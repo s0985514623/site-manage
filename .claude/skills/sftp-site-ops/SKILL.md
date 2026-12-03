@@ -9,8 +9,11 @@ description: 維護只能用 SFTP 連線的客戶網站（路可主機，以及�
 沒有 WP-CLI、沒有資料庫存取、沒有 shell。每個網站的 IP 不一定相同。
 
 - 連線資訊（主機 IP、埠號、帳號）記在 site-manager 的網站資料，由 `/api/agent/sites` 的 `sftp` 欄位提供。
-- 密碼不在 site-manager，放在專案 `.env.local`（git 忽略）：一個網站一行，
-  變數名 `SFTP_PASSWORD_<網域大寫，非英數換成 _>`，例：`example.com.tw` → `SFTP_PASSWORD_EXAMPLE_COM_TW='…'`。
+- 密碼不在 site-manager，放在專案 `.env.local`（git 忽略），腳本依序找：
+  1. 該網站專用：`SFTP_PASSWORD_<網域大寫，非英數換成 _>`，例：`example.com.tw` → `SFTP_PASSWORD_EXAMPLE_COM_TW='…'`。
+  2. 主機商共用：路可的網站統一用 `LUKE_SERVICE_SFTP_PASSWORD`（使用者把路可各站設成同一組密碼）。
+     所以路可的新網站通常不用再加密碼；只有某一站密碼不同時才加第 1 種。
+     對照表在 `scripts/sftp-lib.sh` 的 `SFTP_SHARED_KEYS`，靠 site-manager 的主機商名稱（`路可`）比對。
 - 這些都是**正式站，而且沒有測試站**；用 SFTP 覆蓋或刪除的檔案主機上沒有還原點。
 
 腳本在這個 skill 的 `scripts/` 底下，用 Git Bash 執行（Bash 工具）。
@@ -25,7 +28,9 @@ bash .claude/skills/sftp-site-ops/scripts/sftp-sites.sh 路可     # 篩選（�
 輸出每列：`網站名稱 | 客戶 | 狀態 | 主機商 | 網域 | 帳號@IP:埠號 | 密碼`。這支腳本只查 site-manager，不會連到網站主機。
 
 - 網站不在清單裡：site-manager 的網站資料還沒填「主機 IP（SFTP）」。請使用者補上（見下面「新增網站連線」）。
+- 密碼欄是 `已設定（主機商共用 …）`：用的是主機商共用密碼，可以直接連。
 - 密碼欄是 `未設定（SFTP_PASSWORD_…）`：請使用者把密碼加到 `.env.local`，變數名就是括號裡那個。
+  路可的網站出現未設定，多半是 site-manager 上這個網站的主機服務項目沒有把主機商填成「路可」。
 - 帳號顯示 `?`：site-manager 沒填 SFTP 帳號，連不了。
 - 訊息說 API 還沒有 `sftp` 欄位：site-manager 新版尚未部署，請使用者部署並執行 migration。
 - 狀態是 `paused` / `closed` 的網站，除非使用者明講，不要去動。
@@ -34,7 +39,8 @@ bash .claude/skills/sftp-site-ops/scripts/sftp-sites.sh 路可     # 篩選（�
 
 1. 使用者到 site-manager → 該網站 →「網站資料」，填「主機 IP（SFTP）」「SFTP 埠號」「SFTP 帳號」。
    網站的「網址」也要有，腳本靠網域對應密碼。
-2. 使用者在 `D:\Dev\site-support\.env.local` 加一行密碼（變數名用 `sftp-sites.sh` 印出來的）。
+2. 路可的網站用共用密碼，這一步跳過。其他主機商、或密碼不同的網站：
+   使用者在 `D:\Dev\site-support\.env.local` 加一行密碼（變數名用 `sftp-sites.sh` 印出來的）。
    **請使用者自己貼進檔案，不要請他把密碼貼在對話裡**；使用者已經貼了就幫他寫進去，並提醒對話裡留有密碼。
 3. 用唯讀指令測試：`sftp-run.sh <網域> 'pwd; ls -la'`。
 
