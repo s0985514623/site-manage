@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, ne } from 'drizzle-orm'
 
 import { db } from '@/db'
 import {
@@ -105,6 +105,7 @@ export async function collectQuoteGroups(
       and(
         eq(services.isOurs, true),
         eq(services.status, 'active'),
+        ne(sites.status, 'closed'), // 已結案的網站不自動開續約報價
         eq(services.renewalState, 'upcoming'),
         isNull(services.currentQuoteId),
       ),

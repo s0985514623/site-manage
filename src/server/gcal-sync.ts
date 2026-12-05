@@ -1,4 +1,4 @@
-import { and, eq, isNotNull, ne } from 'drizzle-orm'
+import { and, eq, isNotNull, ne, or } from 'drizzle-orm'
 
 import { db } from '@/db'
 import { clients, services, sites } from '@/db/schema'
@@ -24,6 +24,7 @@ async function loadService(serviceId: string) {
       service: services,
       siteName: sites.name,
       siteId: sites.id,
+      siteStatus: sites.status,
       clientName: clients.name,
       clientShortName: clients.shortName,
     })
@@ -47,7 +48,10 @@ export async function syncService(serviceId: string): Promise<SyncOutcome> {
     if (!row) return { ok: true, eventId: null, action: 'skip' }
 
     const { service } = row
-    const shouldExist = (SYNCABLE as readonly string[]).includes(service.status)
+    // 網站已結案的項目也不留在日曆上
+    const shouldExist =
+      (SYNCABLE as readonly string[]).includes(service.status) &&
+      row.siteStatus !== 'closed'
 
     if (!shouldExist) {
       if (service.gcalEventId) {
@@ -144,7 +148,8 @@ export async function reconcileCalendar(
   const active = await db
     .select({ id: services.id, identifier: services.identifier })
     .from(services)
-    .where(eq(services.status, 'active'))
+    .innerJoin(sites, eq(services.siteId, sites.id))
+    .where(and(eq(services.status, 'active'), ne(sites.status, 'closed')))
     .limit(limit)
 
   for (const row of active) {
@@ -163,11 +168,17 @@ export async function reconcileCalendar(
     }
   }
 
-  // 已終止／過期卻還留著日曆事件的項目，把事件清掉
+  // 已終止／過期，或網站已結案，卻還留著日曆事件的項目，把事件清掉
   const stale = await db
     .select({ id: services.id, identifier: services.identifier })
     .from(services)
-    .where(and(ne(services.status, 'active'), isNotNull(services.gcalEventId)))
+    .innerJoin(sites, eq(services.siteId, sites.id))
+    .where(
+      and(
+        or(ne(services.status, 'active'), eq(sites.status, 'closed')),
+        isNotNull(services.gcalEventId),
+      ),
+    )
     .limit(limit)
 
   for (const row of stale) {

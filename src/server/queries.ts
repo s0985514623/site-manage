@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, isNotNull, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, isNotNull, ne, sql } from 'drizzle-orm'
 
 import { db } from '@/db'
 import {
@@ -101,7 +101,8 @@ export async function listActiveServices() {
     .from(services)
     .innerJoin(sites, eq(services.siteId, sites.id))
     .innerJoin(clients, eq(sites.clientId, clients.id))
-    .where(eq(services.status, 'active'))
+    // 已結案的網站不再追蹤到期（總表與到期提醒都共用這支）
+    .where(and(eq(services.status, 'active'), ne(sites.status, 'closed')))
     .orderBy(asc(services.expiresAt))
 }
 

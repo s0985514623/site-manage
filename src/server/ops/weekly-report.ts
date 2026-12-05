@@ -1,7 +1,7 @@
 import { and, asc, between, desc, eq, gte, inArray, isNull, lte, ne, sql } from 'drizzle-orm'
 
 import { db } from '@/db'
-import { notifications, projectMilestones, projects, quotes, services } from '@/db/schema'
+import { notifications, projectMilestones, projects, quotes, services, sites } from '@/db/schema'
 import { plusDays, today } from '@/lib/dates'
 import { env, features } from '@/lib/env'
 import { pushToOwner, text } from '@/lib/line'
@@ -31,7 +31,14 @@ export async function buildWeeklyReport(on: string = today()): Promise<string[]>
     db
       .select({ identifier: services.identifier, expiresAt: services.expiresAt })
       .from(services)
-      .where(and(eq(services.status, 'active'), between(services.expiresAt, start, end)))
+      .innerJoin(sites, eq(services.siteId, sites.id))
+      .where(
+        and(
+          eq(services.status, 'active'),
+          ne(sites.status, 'closed'), // 已結案的網站不再追蹤到期
+          between(services.expiresAt, start, end),
+        ),
+      )
       .orderBy(asc(services.expiresAt)),
     db
       .select({

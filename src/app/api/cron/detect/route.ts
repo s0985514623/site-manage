@@ -1,7 +1,7 @@
-import { and, eq, inArray, isNull, lt, or } from 'drizzle-orm'
+import { and, eq, inArray, isNull, lt, ne, or } from 'drizzle-orm'
 
 import { db } from '@/db'
-import { services } from '@/db/schema'
+import { services, sites } from '@/db/schema'
 import { logActivity } from '@/lib/activity'
 import { runCronJob } from '@/lib/cron'
 import { daysUntil } from '@/lib/dates'
@@ -42,6 +42,11 @@ async function run(dryRun: boolean): Promise<Response> {
   const targets = await db.query.services.findMany({
     where: and(
       eq(services.status, 'active'),
+      // 已結案的網站不再查到期日
+      inArray(
+        services.siteId,
+        db.select({ id: sites.id }).from(sites).where(ne(sites.status, 'closed')),
+      ),
       inArray(services.type, ['domain', 'ssl']),
       or(isNull(services.detectedAt), lt(services.detectedAt, staleBefore)),
     ),

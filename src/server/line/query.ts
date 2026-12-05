@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, lte } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, lte, ne } from 'drizzle-orm'
 
 import { db } from '@/db'
 import { clients, projects, quotes, services, sites } from '@/db/schema'
@@ -39,7 +39,13 @@ async function expiring(): Promise<string> {
     .from(services)
     .innerJoin(sites, eq(services.siteId, sites.id))
     .innerJoin(clients, eq(sites.clientId, clients.id))
-    .where(and(eq(services.status, 'active'), lte(services.expiresAt, plusDays(now, EXPIRING_WINDOW_DAYS))))
+    .where(
+      and(
+        eq(services.status, 'active'),
+        ne(sites.status, 'closed'), // 已結案的網站不再追蹤到期
+        lte(services.expiresAt, plusDays(now, EXPIRING_WINDOW_DAYS)),
+      ),
+    )
     .orderBy(asc(services.expiresAt))
 
   if (rows.length === 0) return `【近期到期】\n${EXPIRING_WINDOW_DAYS} 天內沒有到期的項目。`
