@@ -99,7 +99,10 @@ export async function registerPayment(
 /* 未收款追蹤                                                           */
 /* ------------------------------------------------------------------ */
 
-/** 續約報價：錨點到期日前 7 天起；專案報價：客戶同意後 14 天起；之後每 3 天 */
+/**
+ * 續約報價：錨點到期日前 7 天起；專案報價與其他沒有錨點的報價單（手動建立、只掛客戶）：
+ * 客戶同意後 14 天起；之後每 3 天
+ */
 export const PAYMENT_RULE = { renewalLeadDays: 7, projectGraceDays: 14, every: 3 } as const
 
 export function paymentReminderStart(q: {
@@ -108,7 +111,7 @@ export function paymentReminderStart(q: {
   acceptedAt: Date | null
 }): string | null {
   if (!q.projectId && q.anchorDate) return plusDays(q.anchorDate, -PAYMENT_RULE.renewalLeadDays)
-  if (q.projectId && q.acceptedAt) {
+  if (q.acceptedAt) {
     return plusDays(taipeiDate(q.acceptedAt), PAYMENT_RULE.projectGraceDays)
   }
   return null
@@ -142,7 +145,7 @@ export async function runPaymentFollowup(dryRun: boolean) {
       // 先開發票再請款的客戶：催款時知道發票已經給出去了
       flag: q.invoicedOn ? '（已開發票）' : undefined,
       detail: `${q.quoteNo} ${q.clientName} ${formatMoney(q.total, q.currency)}${
-        q.projectId ? '（專案）' : `，${q.anchorDate} 到期`
+        q.projectId ? '（專案）' : q.anchorDate ? `，${q.anchorDate} 到期` : ''
       }，尚未收款`,
     })
   }

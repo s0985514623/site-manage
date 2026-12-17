@@ -122,6 +122,8 @@ export async function listQuotes() {
       siteId: sites.id,
       projectId: quotes.projectId,
       projectName: projects.name,
+      /** 報價單標題：只掛客戶的手動報價沒有網站也沒有專案，列表顯示這個 */
+      title: quotes.projectName,
       paidOn: quotes.paidOn,
       invoicedOn: quotes.invoicedOn,
     })

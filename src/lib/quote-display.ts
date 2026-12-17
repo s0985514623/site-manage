@@ -16,9 +16,19 @@ export function quoteSubjectName(quote: QuoteLike): string {
   return quote.site?.name ?? quote.project?.name ?? quote.projectName ?? ''
 }
 
-/** 續約報價（由到期項目產生）；專案報價為 false */
-export function isRenewalQuote(quote: { projectId?: string | null }): boolean {
-  return !quote.projectId
+/**
+ * 續約報價：綁網站、不是專案報價，而且是由到期項目產生（有錨點）或上傳在網站底下。
+ *
+ * 專案報價、手動建立的報價單（沒有錨點）都是 false，信件與 PDF 檔名不寫「續約」。
+ */
+export function isRenewalQuote(quote: {
+  projectId?: string | null
+  siteId?: string | null
+  anchorDate?: string | null
+  source?: string | null
+}): boolean {
+  if (quote.projectId || !quote.siteId) return false
+  return Boolean(quote.anchorDate) || quote.source === 'uploaded'
 }
 
 /** 顯示用狀態：資料庫狀態之外，多一個推導出來的「已完成」 */

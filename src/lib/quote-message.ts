@@ -6,7 +6,7 @@ import { formatPeriod, formatTw } from './dates'
 import { env } from './env'
 import type { LineMessage } from './line'
 import { formatMoney } from './money'
-import { quoteSubjectName } from './quote-display'
+import { isRenewalQuote, quoteSubjectName } from './quote-display'
 
 /**
  * 推給你確認的報價單 Flex Message。
@@ -136,13 +136,13 @@ export async function buildApprovalMessage(
         paddingAll: 'lg',
         contents: [
           row('客戶', quote.client.name),
-          row(quote.siteId ? '網站' : '專案', quoteSubjectName(quote)),
+          row(quote.siteId ? '網站' : quote.projectId ? '專案' : '項目', quoteSubjectName(quote)),
           row('有效至', formatTw(quote.validUntil)),
 
           { type: 'separator', margin: 'lg', color: COLORS.line },
           {
             type: 'text',
-            text: `${quote.projectId ? '報價' : '續約'}項目（${quote.items.length}）`,
+            text: `${isRenewalQuote(quote) ? '續約' : '報價'}項目（${quote.items.length}）`,
             size: 'xs',
             color: COLORS.muted,
             margin: 'lg',

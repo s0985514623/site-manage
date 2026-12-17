@@ -3,7 +3,7 @@ import { asc, desc, eq } from 'drizzle-orm'
 
 import { db } from '@/db'
 import { contacts, quoteFiles, quoteItems, quotes } from '@/db/schema'
-import { quoteSubjectName } from '../quote-display'
+import { isRenewalQuote, quoteSubjectName } from '../quote-display'
 import { stampsForPdf } from '@/server/stamps'
 import { getSettings } from '../settings'
 import { QuoteDocument } from './QuoteDocument'
@@ -67,20 +67,28 @@ export async function renderQuotePdf(quoteId: string): Promise<{
 /**
  * PDF 檔名。
  * - 專案報價：「<專案名稱>報價單v<單號>.pdf」
- * - 續約報價（綁網站、非專案）：「<網站名稱>續約報價單v<單號>.pdf」
+ * - 續約報價（綁網站、由到期項目產生或上傳在網站底下）：「<網站名稱>續約報價單v<單號>.pdf」
+ * - 手動建立、綁網站：「<報價單標題>報價單v<單號>.pdf」
+ * - 只掛客戶：「報價單v<單號>_<客戶名稱>.pdf」
  * 檔名中不能出現的字元（/ \ : * ? " < > |）換成底線。
  */
 export function quotePdfFilename(quote: {
   quoteNo: string
   projectId: string | null
+  siteId: string | null
+  anchorDate: string | null
+  source: string
+  projectName: string | null
   project?: { name: string } | null
   client: { name: string }
   site: { name: string } | null
 }): string {
   const name = quote.projectId
     ? `${quote.project?.name ?? quote.client.name}報價單v${quote.quoteNo}`
-    : quote.site
+    : quote.site && isRenewalQuote(quote)
       ? `${quote.site.name}續約報價單v${quote.quoteNo}`
-      : `報價單v${quote.quoteNo}_${quote.client.name}`
+      : quote.site
+        ? `${quote.projectName || quote.site.name}報價單v${quote.quoteNo}`
+        : `報價單v${quote.quoteNo}_${quote.client.name}`
   return `${name.replace(/[\\/:*?"<>|]/g, '_')}.pdf`
 }

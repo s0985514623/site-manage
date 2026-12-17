@@ -147,7 +147,7 @@ Table quotes {
   quote_no      text          [not null, unique]
   project_name  text
   client_id     uuid          [not null]
-  site_id       uuid          [note: '[MODIFIED] 改為可空：專案報價可不綁網站']
+  site_id       uuid          [note: '[MODIFIED] 改為可空：專案報價可不綁網站；手動建立的報價單可只掛客戶']
   project_id    uuid          [note: '[NEW] 由專案產生的報價單才有值']
   status        quote_status  [not null, default: 'draft']
   source        quote_source  [not null, default: 'generated', note: '[NEW] uploaded = 管理者上傳的 PDF，沒有明細']
@@ -177,7 +177,7 @@ Table quotes {
   報價單。
   狀態流轉：draft → pending_approval → sent → accepted；手動寄送模式下 draft → sent。
   登記收款：status ∈ {sent, accepted}，且 paid_on 為空；原為 sent 者改為 accepted。
-  site_id 與 project_id 至少一個有值（CHECK）。
+  site_id 與 project_id 都可以是空的（只掛客戶的手動報價）；原本的 CHECK quotes_site_or_project 由 migration 0012 移除。
   '''
 }
 

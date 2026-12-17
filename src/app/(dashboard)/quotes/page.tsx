@@ -4,6 +4,7 @@ import {
   Badge,
   Card,
   EmptyState,
+  LinkButton,
   PageHeader,
   Table,
   Td,
@@ -132,6 +133,7 @@ export default async function QuotesPage({ searchParams }: PageProps<'/quotes'>)
       <PageHeader
         title="報價單"
         description="預設只顯示未完成的單。已同意＋已收款＋已開發票會自動歸到「已完成」"
+        action={<LinkButton href="/quotes/new">新增報價單</LinkButton>}
       />
 
       <Card>
@@ -192,7 +194,7 @@ export default async function QuotesPage({ searchParams }: PageProps<'/quotes'>)
                   <Td>
                     {row.clientName}
                     <div className="mt-0.5 text-xs text-muted">
-                      {row.siteName ?? (row.projectName && `專案：${row.projectName}`)}
+                      {row.siteName ?? (row.projectName ? `專案：${row.projectName}` : row.title)}
                     </div>
                   </Td>
                   <Td className="tabular text-muted">

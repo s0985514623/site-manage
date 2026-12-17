@@ -1,0 +1,1 @@
+ALTER TABLE "quotes" DROP CONSTRAINT "quotes_site_or_project";

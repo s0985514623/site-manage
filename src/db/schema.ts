@@ -269,8 +269,8 @@ export const quotes = pgTable(
       .references(() => clients.id, { onDelete: 'restrict' }),
     /**
      * 合併單位：同一網站的到期項目合成一張單。
-     * 專案報價可以不綁網站（新網站專案建立時網站還不存在），
-     * 但 site_id 與 project_id 至少要有一個（見下方 CHECK）。
+     * 專案報價可以不綁網站（新網站專案建立時網站還不存在）；
+     * 手動建立的報價單可以網站、專案都不綁，只掛客戶。
      */
     siteId: uuid('site_id').references(() => sites.id, { onDelete: 'restrict' }),
     /** 由專案產生的報價單才有值。有報價單的專案不可刪除 */
@@ -327,10 +327,8 @@ export const quotes = pgTable(
     index('quotes_site_idx').on(t.siteId),
     index('quotes_status_idx').on(t.status),
     index('quotes_project_idx').on(t.projectId),
-    check(
-      'quotes_site_or_project',
-      sql`${t.siteId} is not null or ${t.projectId} is not null`,
-    ),
+    // 原本有 CHECK quotes_site_or_project（網站、專案至少一個），
+    // 手動建立報價單可以只掛客戶，migration 0012 移除
   ],
 )
 

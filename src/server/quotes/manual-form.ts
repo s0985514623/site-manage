@@ -1,0 +1,51 @@
+import type { ManualQuoteInput, ManualQuoteItemInput } from './manual'
+
+/**
+ * 把「新增報價單」表單的 FormData 轉成 createManualQuote 的輸入。
+ *
+ * 明細是同名欄位的多列（description、specNote、quantity、unit、unitPrice、planId 各一組），
+ * 依序對齊；說明、規格說明、單價、方案範本都空白的列視為空列略過
+ * （數量與單位有預設值，不算有填）。
+ */
+export function parseManualQuoteForm(formData: FormData): ManualQuoteInput {
+  const read = (key: string) => {
+    const v = formData.get(key)
+    return typeof v === 'string' ? v : ''
+  }
+  const column = (key: string) => formData.getAll(key).map((v) => (typeof v === 'string' ? v : ''))
+
+  const descriptions = column('description')
+  const specNotes = column('specNote')
+  const quantities = column('quantity')
+  const units = column('unit')
+  const unitPrices = column('unitPrice')
+  const planIds = column('planId')
+
+  const items: ManualQuoteItemInput[] = descriptions
+    .map((description, i) => ({
+      description,
+      specNote: specNotes[i] ?? '',
+      quantity: quantities[i] ?? '',
+      unit: units[i] ?? '',
+      unitPrice: unitPrices[i] ?? '',
+      planId: planIds[i] ?? '',
+    }))
+    .filter((r) => r.description.trim() || r.specNote.trim() || r.unitPrice.trim() || r.planId)
+
+  return {
+    clientId: read('clientId'),
+    siteId: read('siteId'),
+    projectId: read('projectId'),
+    title: read('title'),
+    deliveryMethod: read('deliveryMethod'),
+    quoteNo: read('quoteNo'),
+    issueDate: read('issueDate'),
+    validUntil: read('validUntil'),
+    taxMode: read('taxMode'),
+    currency: read('currency'),
+    note: read('note'),
+    // 表單一定有條款欄位（預填設定值）；清空 = 不印條款
+    terms: formData.has('terms') ? read('terms') : undefined,
+    items,
+  }
+}

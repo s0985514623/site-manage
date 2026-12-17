@@ -323,6 +323,32 @@ paths:
         '404': { $ref: '#/components/responses/Violation' }
         '422': { $ref: '#/components/responses/Violation' }
 
+  /quotes/manual:
+    post:
+      tags: [quote]
+      operationId: createManualQuote
+      summary: 管理者手動建立報價單（可只掛客戶；產生後停在草稿，不推 LINE、不寄信）
+      x-implementation: server-action
+      x-feature: features/quote/管理者手動建立報價單.feature
+      description: |
+        頁面 GET /quotes/new（可帶 clientId / siteId / projectId 預選），送出 createManualQuoteAction。
+        成功後 redirect 到 /quotes/{id}。明細 service_id 一律為空（不涵蓋代管服務項目）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ManualQuoteRequest' }
+      responses:
+        '201':
+          description: 已建立草稿
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QuoteSummary' }
+        '400': { $ref: '#/components/responses/Violation' }
+        '404': { $ref: '#/components/responses/Violation' }
+        '409': { $ref: '#/components/responses/Violation' }
+        '422': { $ref: '#/components/responses/Violation' }
+
   /api/line/webhook:
     post:
       tags: [line, quote]
@@ -803,6 +829,32 @@ components:
         items:
           type: array
           minItems: 1
+          items: { $ref: '#/components/schemas/ProjectQuoteItemInput' }
+
+    ManualQuoteRequest:
+      type: object
+      required: [clientId, items]
+      description: |
+        violation：INVALID_ARGUMENT（明細、日期格式、稅別、幣別、單號格式、只掛客戶沒標題、網站與專案綁定的網站不同）、
+        INVALID_DATE_RANGE（有效期限早於開立日）、NOT_FOUND（客戶／網站／專案）、
+        SITE_CLIENT_MISMATCH（網站或專案不屬於該客戶）、QUOTE_NO_TAKEN（自填單號重複）
+      properties:
+        clientId: { type: string, format: uuid }
+        siteId: { type: string, format: uuid, nullable: true, description: 掛專案時網站跟著專案 }
+        projectId: { type: string, format: uuid, nullable: true }
+        title: { type: string, nullable: true, description: 存 project_name；只掛客戶時必填，否則留空 = 專案名稱／網站名稱 }
+        deliveryMethod: { type: string, nullable: true }
+        quoteNo: { type: string, nullable: true, pattern: '^[\w-]{1,40}$', description: 留空 = 依開立日 YYMMDD（同日 -2、-3） }
+        issueDate: { type: string, format: date, nullable: true, description: 留空 = 今天 }
+        validUntil: { type: string, format: date, nullable: true, description: 留空 = issueDate + settings.quoteValidDays }
+        taxMode: { type: string, enum: [exclusive, inclusive, none], nullable: true, description: 留空 = settings.defaultTaxMode }
+        currency: { type: string, nullable: true, pattern: '^[A-Z]{3}$', description: 留空 = 專案幣別，沒有專案則 TWD }
+        note: { type: string, nullable: true }
+        terms: { type: string, nullable: true, description: 未送 = settings.quoteTerms；空字串 = 不印條款 }
+        items:
+          type: array
+          minItems: 1
+          description: 合計 0 元允許（贈送項目），頁面顯示提醒
           items: { $ref: '#/components/schemas/ProjectQuoteItemInput' }
 
     QuoteSummary:

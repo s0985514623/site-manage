@@ -208,6 +208,12 @@ export default async function QuoteDetailPage({
                 </Link>
               </>
             )}
+            {!quote.site && !quote.project && quote.projectName && (
+              <>
+                <span>·</span>
+                <span>{quote.projectName}</span>
+              </>
+            )}
           </span>
         }
         action={
@@ -221,6 +227,12 @@ export default async function QuoteDetailPage({
         <div className="rounded-xl border border-warning/30 bg-warning-bg px-5 py-4 text-sm text-warning">
           已推播到 LINE 等你確認。你可以在 LINE 上按「確認寄出」，
           也可以在這個頁面直接處理——兩邊只會生效一次。
+        </div>
+      )}
+
+      {!uploaded && Number(quote.total) === 0 && (
+        <div className="rounded-xl border border-warning/30 bg-warning-bg px-5 py-4 text-sm text-warning">
+          這張報價單合計 0 元。如果是贈送項目可以照常寄出；如果是漏填單價，請刪除後重新建立。
         </div>
       )}
 
@@ -246,7 +258,13 @@ export default async function QuoteDetailPage({
           ) : (
             <Meta
               label="合併基準日"
-              value={quote.anchorDate ? formatTw(quote.anchorDate) : '—（專案報價）'}
+              value={
+                quote.anchorDate
+                  ? formatTw(quote.anchorDate)
+                  : quote.projectId
+                    ? '—（專案報價）'
+                    : '—（手動建立）'
+              }
             />
           )}
           <Meta

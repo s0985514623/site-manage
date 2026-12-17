@@ -53,15 +53,20 @@ describe('報價單可以不綁網站', () => {
     expect(pdf.buffer.subarray(0, 4).toString()).toBe('%PDF')
   })
 
-  it('網站與專案都沒有的報價單被資料庫拒絕', async () => {
-    const client = await 有客戶('孤兒客戶')
-    await expect(
-      db.insert(quotes).values({
+  it('網站與專案都沒有、只掛客戶的報價單可以存入並出現在列表（migration 0012）', async () => {
+    const client = await 有客戶('只掛客戶')
+    const [quote] = await db
+      .insert(quotes)
+      .values({
         quoteNo: '261116-9',
         clientId: client.id,
+        projectName: '顧問諮詢',
         issueDate: '2026-11-16',
         validUntil: '2026-11-30',
-      }),
-    ).rejects.toThrow()
+      })
+      .returning()
+    const row = (await listQuotes()).find((r) => r.id === quote.id)
+    expect(row).toBeDefined()
+    expect(row!.siteName).toBeNull()
   })
 })
