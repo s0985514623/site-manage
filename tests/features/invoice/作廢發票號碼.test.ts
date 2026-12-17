@@ -36,8 +36,8 @@ async function 作廢(quoteNo: string, opts: { reason?: string; voidedOn?: strin
 }
 
 /** 管理者在發票頁登記作廢號碼 */
-const 登記作廢號碼 = (invoiceNo: string, reason = '印壞') =>
-  voidBlankNumber({ periodStart: '2026-11-01', invoiceNo, reason }, ACTOR)
+const 登記作廢號碼 = (invoiceNo: string, reason = '印壞', opts: { periodStart?: string; voidedOn?: string } = {}) =>
+  voidBlankNumber({ periodStart: opts.periodStart ?? '2026-11-01', invoiceNo, reason, voidedOn: opts.voidedOn }, ACTOR)
 
 const 作廢紀錄 = () => db.select().from(invoiceVoids)
 
@@ -251,6 +251,33 @@ describe('沒有對應報價單的號碼也能作廢（印壞、開錯的空白�
     await 登記作廢號碼('AB-12345649')
     expect((await 登記作廢號碼('AB-12345649')).violationType).toBe('INVOICE_ALREADY_VOIDED')
     expect(await 作廢紀錄()).toHaveLength(1)
+  })
+
+  it('期別格式錯誤或不是單月 1 日時不能登記作廢號碼', async () => {
+    for (const periodStart of ['2026-12-01', '2026/11/01', '']) {
+      expect((await 登記作廢號碼('AB-12345649', '印壞', { periodStart })).violationType).toBe('INVALID_ARGUMENT')
+    }
+    expect(await 作廢紀錄()).toHaveLength(0)
+  })
+
+  it('作廢日早於該期第一天時不能登記作廢號碼', async () => {
+    const r = await 登記作廢號碼('AB-12345649', '印壞', { voidedOn: '2026-10-31' })
+    expect(r.violationType).toBe('INVALID_ARGUMENT')
+    expect(r.error).toContain('該期第一天')
+    expect(await 作廢紀錄()).toHaveLength(0)
+  })
+
+  it('同時登記發票與登記作廢號碼處理同一個號碼時只會成功一個', async () => {
+    const results = await Promise.all([
+      登記發票('261101', '2026-11-12', 'AB-12345649'),
+      登記作廢號碼('AB-12345649'),
+    ])
+    expect(results.filter((r) => r.ok)).toHaveLength(1)
+    const failed = results.find((r) => !r.ok)!
+    expect(failed.violationType).toBe('INVALID_ARGUMENT')
+    const onQuote = (await 報價單('261101'))?.invoiceNo === 'AB12345649'
+    const voided = (await 作廢紀錄()).length === 1
+    expect(onQuote !== voided).toBe(true)
   })
 
   it('超過申報期限不能登記作廢號碼', async () => {

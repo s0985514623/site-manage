@@ -126,6 +126,25 @@ export default async function QuoteDetailPage({
       ? await suggestInvoiceNo()
       : null
   const invoiceVoids = await listQuoteVoids(quote.id)
+  /** 收款／發票只在可登記的狀態顯示；草稿、取消等狀態若曾作廢，只顯示作廢紀錄 */
+  const canBill = Boolean(quote.paidOn) || quote.status === 'sent' || quote.status === 'accepted'
+  const voidHistory = (
+    <>
+      <h5 className="mb-2 text-xs font-bold text-muted">作廢紀錄</h5>
+      <ul className="space-y-1 text-sm">
+        {invoiceVoids.map((v) => (
+          <li key={v.id}>
+            <Badge tone="neutral">已作廢</Badge>{' '}
+            <span className="tabular font-medium">{displayInvoiceNo(v.invoiceNo)}</span>
+            <span className="text-muted">
+              {v.invoicedOn && <>（開立 <span className="tabular">{formatTw(v.invoicedOn)}</span>）</>}
+              ，作廢 <span className="tabular">{formatTw(v.voidedOn)}</span>：{v.reason}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </>
+  )
 
   // 上傳的報價單沒有明細：標記已續約時改由管理者勾選這個網站要推進的項目
   const canRenewUploaded =
@@ -480,10 +499,13 @@ export default async function QuoteDetailPage({
         </div>
       </Card>
 
-      {(quote.paidOn ||
-        quote.status === 'sent' ||
-        quote.status === 'accepted' ||
-        invoiceVoids.length > 0) && (
+      {!canBill && invoiceVoids.length > 0 && (
+        <Card title="發票作廢紀錄">
+          <div className="p-5">{voidHistory}</div>
+        </Card>
+      )}
+
+      {canBill && (
         <Card
           title="收款與發票"
           description="登記收款等於客戶已同意。收款不會自動推進到期日，續約仍請按「標記已續約」。發票可以在收款前或收款後登記"
@@ -624,23 +646,7 @@ export default async function QuoteDetailPage({
                   </Disclosure>
                 </>
               )}
-              {invoiceVoids.length > 0 && (
-                <div className="mt-4">
-                  <h5 className="mb-2 text-xs font-bold text-muted">作廢紀錄</h5>
-                  <ul className="space-y-1 text-sm">
-                    {invoiceVoids.map((v) => (
-                      <li key={v.id}>
-                        <Badge tone="neutral">已作廢</Badge>{' '}
-                        <span className="tabular font-medium">{displayInvoiceNo(v.invoiceNo)}</span>
-                        <span className="text-muted">
-                          {v.invoicedOn && <>（開立 <span className="tabular">{formatTw(v.invoicedOn)}</span>）</>}
-                          ，作廢 <span className="tabular">{formatTw(v.voidedOn)}</span>：{v.reason}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
+              {invoiceVoids.length > 0 && <div className="mt-4">{voidHistory}</div>}
             </div>
           </div>
         </Card>

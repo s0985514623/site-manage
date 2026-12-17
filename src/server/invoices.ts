@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, isNotNull, isNull, lt, ne } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, isNotNull, isNull, lt, ne, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { db } from '@/db'
@@ -39,14 +39,42 @@ import { fail, formError, type ActionState } from '@/server/actions/helpers'
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/
 
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
+type Executor = typeof db | Tx
+
+/**
+ * 同一期同一個號碼的「先查再寫」要序列化：recordInvoice、voidInvoice、voidBlankNumber
+ * 可能同時處理同一個號碼。要寫入的列（作廢紀錄）可能還不存在，SELECT … FOR UPDATE
+ * 鎖不到，所以改用 transaction 層級的 advisory lock（commit / rollback 自動釋放）。
+ */
+async function lockInvoiceNo(tx: Tx, periodStart: string, invoiceNo: string) {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`invoice:${periodStart}:${invoiceNo}`}))`)
+}
+
+/** 在 transaction 裡回傳失敗：丟出後 rollback，外層轉回 ActionState */
+class Rejected extends Error {
+  constructor(readonly state: ActionState) {
+    super(state.error)
+  }
+}
+
+async function rejectToState(run: () => Promise<ActionState>): Promise<ActionState> {
+  try {
+    return await run()
+  } catch (error) {
+    if (error instanceof Rejected) return error.state
+    throw error
+  }
+}
+
 /** 期別結束日的隔天（不含） */
 function periodEndExclusive(periodStart: string): string {
   const [y, m] = periodStart.split('-').map(Number)
   return m === 11 ? `${y + 1}-01-01` : `${y}-${String(m + 2).padStart(2, '0')}-01`
 }
 
-async function tracksOf(periodStart: string) {
-  return db
+async function tracksOf(periodStart: string, q: Executor = db) {
+  return q
     .select()
     .from(invoiceTracks)
     .where(eq(invoiceTracks.periodStart, periodStart))
@@ -54,8 +82,8 @@ async function tracksOf(periodStart: string) {
 }
 
 /** 該期報價單上登記的號碼（以開立日判斷期別） */
-async function usedNumbersOf(periodStart: string, excludeQuoteId?: string) {
-  const rows = await db
+async function usedNumbersOf(periodStart: string, excludeQuoteId?: string, q: Executor = db) {
+  const rows = await q
     .select({ id: quotes.id, invoiceNo: quotes.invoiceNo })
     .from(quotes)
     .where(
@@ -70,8 +98,8 @@ async function usedNumbersOf(periodStart: string, excludeQuoteId?: string) {
 }
 
 /** 該期作廢過的號碼 */
-async function voidedNumbersOf(periodStart: string) {
-  const rows = await db
+async function voidedNumbersOf(periodStart: string, q: Executor = db) {
+  const rows = await q
     .select({ invoiceNo: invoiceVoids.invoiceNo })
     .from(invoiceVoids)
     .where(eq(invoiceVoids.periodStart, periodStart))
@@ -117,28 +145,6 @@ export async function recordInvoice(
     const no = parseInvoiceNo(parsed.data.invoiceNo)
     if (!no) return fail('INVALID_ARGUMENT', '發票號碼格式為 2 碼英文 + 8 位數字，例如 AB-12345678')
     invoiceNo = formatInvoiceNo(no.prefix, no.number)
-
-    const period = periodStartOf(invoicedOn)
-    const [tracks, used, voided] = await Promise.all([
-      tracksOf(period),
-      usedNumbersOf(period, quoteId),
-      voidedNumbersOf(period),
-    ])
-    if (voided.includes(invoiceNo)) {
-      return fail(
-        'INVALID_ARGUMENT',
-        `${displayInvoiceNo(invoiceNo)} 在 ${describePeriod(period)} 已作廢，不可再使用，請改用新號碼`,
-      )
-    }
-    if (tracks.length > 0 && !inAnyTrack(tracks, invoiceNo)) {
-      return fail(
-        'INVALID_ARGUMENT',
-        `${displayInvoiceNo(invoiceNo)} 不在 ${describePeriod(period)} 登記的字軌內，請確認號碼或開立日`,
-      )
-    }
-    if (used.includes(invoiceNo)) {
-      return fail('INVALID_ARGUMENT', `${displayInvoiceNo(invoiceNo)} 這一期已經登記在另一張報價單上`)
-    }
   }
 
   const quote = await db.query.quotes.findFirst({ where: eq(quotes.id, quoteId) })
@@ -148,13 +154,50 @@ export async function recordInvoice(
     return fail('INVALID_QUOTE_STATUS', '只有已寄出或客戶已同意的報價單可以登記發票')
   }
 
-  // 以 invoiced_on IS NULL 條件更新：連點兩次不會覆蓋第一次的紀錄
-  const [row] = await db
-    .update(quotes)
-    .set({ invoicedOn, invoiceNo, updatedAt: new Date() })
-    .where(and(eq(quotes.id, quoteId), isNull(quotes.invoicedOn)))
-    .returning({ id: quotes.id })
-  if (!row) return fail('INVALID_QUOTE_STATUS', '這張報價單已經登記過發票')
+  const result = await rejectToState(() =>
+    db.transaction(async (tx) => {
+      if (invoiceNo) {
+        const period = periodStartOf(invoicedOn)
+        await lockInvoiceNo(tx, period, invoiceNo)
+        const [tracks, used, voided] = await Promise.all([
+          tracksOf(period, tx),
+          usedNumbersOf(period, quoteId, tx),
+          voidedNumbersOf(period, tx),
+        ])
+        if (voided.includes(invoiceNo)) {
+          throw new Rejected(
+            fail(
+              'INVALID_ARGUMENT',
+              `${displayInvoiceNo(invoiceNo)} 在 ${describePeriod(period)} 已作廢，不可再使用，請改用新號碼`,
+            ),
+          )
+        }
+        if (tracks.length > 0 && !inAnyTrack(tracks, invoiceNo)) {
+          throw new Rejected(
+            fail(
+              'INVALID_ARGUMENT',
+              `${displayInvoiceNo(invoiceNo)} 不在 ${describePeriod(period)} 登記的字軌內，請確認號碼或開立日`,
+            ),
+          )
+        }
+        if (used.includes(invoiceNo)) {
+          throw new Rejected(
+            fail('INVALID_ARGUMENT', `${displayInvoiceNo(invoiceNo)} 這一期已經登記在另一張報價單上`),
+          )
+        }
+      }
+
+      // 以 invoiced_on IS NULL 條件更新：連點兩次不會覆蓋第一次的紀錄
+      const [row] = await tx
+        .update(quotes)
+        .set({ invoicedOn, invoiceNo, updatedAt: new Date() })
+        .where(and(eq(quotes.id, quoteId), isNull(quotes.invoicedOn)))
+        .returning({ id: quotes.id })
+      if (!row) throw new Rejected(fail('INVALID_QUOTE_STATUS', '這張報價單已經登記過發票'))
+      return { ok: true } as ActionState
+    }),
+  )
+  if (!result.ok) return result
 
   await logActivity(actor, 'quote.invoiced', 'quote', quoteId, {
     quoteNo: quote.quoteNo,
@@ -251,6 +294,7 @@ export async function voidInvoice(
 
   try {
     await db.transaction(async (tx) => {
+      await lockInvoiceNo(tx, period, invoiceNo)
       // 條件式更新：連點或兩個分頁同時送出時，第二次會更新不到而失敗
       const [row] = await tx
         .update(quotes)
@@ -320,33 +364,46 @@ export async function voidBlankNumber(
   if (bad) return bad
   if (voidedOn < periodStart) return fail('INVALID_ARGUMENT', '作廢日不可早於該期第一天')
 
-  const [tracks, used] = await Promise.all([tracksOf(periodStart), usedNumbersOf(periodStart)])
-  if (!inAnyTrack(tracks, invoiceNo)) {
-    return fail(
-      'INVALID_ARGUMENT',
-      `${displayInvoiceNo(invoiceNo)} 不在 ${describePeriod(periodStart)} 登記的字軌內`,
-    )
-  }
-  if (used.includes(invoiceNo)) {
-    return fail(
-      'INVALID_ARGUMENT',
-      `${displayInvoiceNo(invoiceNo)} 已登記在報價單上，請到該報價單的「收款與發票」作廢`,
-    )
-  }
-
-  let id: string
-  try {
-    const [row] = await db
-      .insert(invoiceVoids)
-      .values({ invoiceNo, periodStart, voidedOn, reason: reason.data, actor })
-      .returning({ id: invoiceVoids.id })
-    id = row.id
-  } catch (error) {
+  let id = ''
+  const result = await rejectToState(() =>
+    db.transaction(async (tx) => {
+      await lockInvoiceNo(tx, periodStart, invoiceNo)
+      const [tracks, used, voided] = await Promise.all([
+        tracksOf(periodStart, tx),
+        usedNumbersOf(periodStart, undefined, tx),
+        voidedNumbersOf(periodStart, tx),
+      ])
+      if (!inAnyTrack(tracks, invoiceNo)) {
+        throw new Rejected(
+          fail('INVALID_ARGUMENT', `${displayInvoiceNo(invoiceNo)} 不在 ${describePeriod(periodStart)} 登記的字軌內`),
+        )
+      }
+      if (used.includes(invoiceNo)) {
+        throw new Rejected(
+          fail(
+            'INVALID_ARGUMENT',
+            `${displayInvoiceNo(invoiceNo)} 已登記在報價單上，請到該報價單的「收款與發票」作廢`,
+          ),
+        )
+      }
+      if (voided.includes(invoiceNo)) {
+        throw new Rejected(fail('INVOICE_ALREADY_VOIDED', `${displayInvoiceNo(invoiceNo)} 這一期已經作廢過`))
+      }
+      const [row] = await tx
+        .insert(invoiceVoids)
+        .values({ invoiceNo, periodStart, voidedOn, reason: reason.data, actor })
+        .returning({ id: invoiceVoids.id })
+      id = row.id
+      return { ok: true } as ActionState
+    }),
+  ).catch((error: unknown) => {
+    // 最後防線：唯一索引
     if (isUniqueViolation(error)) {
       return fail('INVOICE_ALREADY_VOIDED', `${displayInvoiceNo(invoiceNo)} 這一期已經作廢過`)
     }
     throw error
-  }
+  })
+  if (!result.ok) return result
 
   await logActivity(actor, 'invoice.voided', 'invoice_void', id, {
     periodStart,

@@ -178,6 +178,20 @@ Feature: 作廢發票號碼
       When 管理者在發票頁登記作廢號碼：期別 "2026-11-01"、號碼 "AB-12345649"、原因 "印壞"
       Then 操作失敗，violation_type 為 "INVOICE_ALREADY_VOIDED"
 
+    Example: 期別格式錯誤或不是單月 1 日時不能登記作廢號碼
+      When 管理者在發票頁登記作廢號碼：期別 "2026-12-01"、號碼 "AB-12345649"、原因 "印壞"
+      Then 操作失敗，violation_type 為 "INVALID_ARGUMENT"
+      When 管理者在發票頁登記作廢號碼：期別 "2026/11/01"、號碼 "AB-12345649"、原因 "印壞"
+      Then 操作失敗，violation_type 為 "INVALID_ARGUMENT"
+
+    Example: 作廢日早於該期第一天時不能登記作廢號碼
+      When 管理者在發票頁登記作廢號碼：期別 "2026-11-01"、號碼 "AB-12345649"、原因 "印壞"、作廢日 "2026-10-31"
+      Then 操作失敗，violation_type 為 "INVALID_ARGUMENT"
+
+    Example: 同時登記發票與登記作廢號碼處理同一個號碼時只會成功一個
+      When 同時發生：報價單 "261101" 登記發票：開立日 "2026-11-12"、號碼 "AB-12345649"；管理者在發票頁登記作廢號碼：期別 "2026-11-01"、號碼 "AB-12345649"、原因 "印壞"
+      Then 其中一次操作成功，另一次操作失敗，violation_type 為 "INVALID_ARGUMENT"
+
     Example: 超過申報期限不能登記作廢號碼
       Given 今天是 "2027-01-16"
       When 管理者在發票頁登記作廢號碼：期別 "2026-11-01"、號碼 "AB-12345649"、原因 "印壞"
