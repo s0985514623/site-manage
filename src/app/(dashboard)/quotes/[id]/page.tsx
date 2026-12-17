@@ -230,7 +230,7 @@ export default async function QuoteDetailPage({
         </div>
       )}
 
-      {!uploaded && Number(quote.total) === 0 && (
+      {!uploaded && !isClosed && Number(quote.total) === 0 && (
         <div className="rounded-xl border border-warning/30 bg-warning-bg px-5 py-4 text-sm text-warning">
           這張報價單合計 0 元。如果是贈送項目可以照常寄出；如果是漏填單價，請刪除後重新建立。
         </div>

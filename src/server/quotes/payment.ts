@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { and, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { db } from '@/db'
@@ -128,11 +128,13 @@ export async function runPaymentFollowup(dryRun: boolean) {
       total: quotes.total,
       currency: quotes.currency,
       invoicedOn: quotes.invoicedOn,
+      title: quotes.projectName,
       clientName: clients.name,
     })
     .from(quotes)
     .innerJoin(clients, eq(quotes.clientId, clients.id))
-    .where(and(eq(quotes.status, 'accepted'), isNull(quotes.paidOn)))
+    // 0 元報價單（贈送項目）沒有款項可收，registerPayment 也不收 0 元，不追蹤
+    .where(and(eq(quotes.status, 'accepted'), isNull(quotes.paidOn), gt(quotes.total, '0')))
     .orderBy(desc(quotes.quoteNo))
 
   const candidates: ReminderItem[] = []
@@ -145,7 +147,13 @@ export async function runPaymentFollowup(dryRun: boolean) {
       // 先開發票再請款的客戶：催款時知道發票已經給出去了
       flag: q.invoicedOn ? '（已開發票）' : undefined,
       detail: `${q.quoteNo} ${q.clientName} ${formatMoney(q.total, q.currency)}${
-        q.projectId ? '（專案）' : q.anchorDate ? `，${q.anchorDate} 到期` : ''
+        q.projectId
+          ? '（專案）'
+          : q.anchorDate
+            ? `，${q.anchorDate} 到期`
+            : q.title
+              ? `（${q.title}）`
+              : ''
       }，尚未收款`,
     })
   }

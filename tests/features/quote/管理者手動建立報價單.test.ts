@@ -330,6 +330,24 @@ describe('管理者手動建立報價單', () => {
     expect(texts[0]).toContain('收款追蹤')
     expect(texts[0]).toContain('261217')
     expect(texts[0]).not.toContain('null')
+    expect(texts[0]).toContain('（顧問諮詢）')
+  })
+
+  it('合計 0 元的報價單客戶同意後不提醒收款', async () => {
+    const created = await 手動建立('小森咖啡', {
+      title: '贈送健檢',
+      items: [{ description: '網站健檢', quantity: '1', unit: '次', unitPrice: '0' }],
+    })
+    await db
+      .update(quotes)
+      .set({ status: 'accepted', sentAt: new Date('2026-12-17T10:00:00+08:00'), acceptedAt: new Date('2026-12-17T10:00:00+08:00') })
+      .where(eq(quotes.id, created.quoteId!))
+    for (const day of ['2026-12-31', '2027-01-03', '2027-01-06']) {
+      今天是(day)
+      await 排程執行('payment-followup')
+    }
+    expect(fakeNet.calls('line')).toHaveLength(0)
+    expect(fakeNet.mails()).toHaveLength(0)
   })
 
   /* ---------------- 後置（回應） ---------------- */
