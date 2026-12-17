@@ -959,6 +959,39 @@ export const invoiceTracks = pgTable(
   ],
 )
 
+/**
+ * 作廢的發票號碼。發票在系統外作廢（不串加值中心），這裡只登記。
+ *
+ * 作廢過的號碼這一期不能再登記、也不算空白未使用。同一期同號碼只能作廢一次。
+ * 報價單被刪除時 quote_id 變 NULL，靠 quote_no / client_name / amount 快照查回。
+ * 沒有對應報價單的作廢（印壞、開錯的空白發票）quote_id 與 invoiced_on 都是 NULL。
+ */
+export const invoiceVoids = pgTable(
+  'invoice_voids',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    /** AB12345678 */
+    invoiceNo: text('invoice_no').notNull(),
+    /** 期別（單月 1 日）；有報價單時依原開立日算 */
+    periodStart: day('period_start').notNull(),
+    /** 原開立日；沒有對應報價單時為 NULL */
+    invoicedOn: day('invoiced_on'),
+    voidedOn: day('voided_on').notNull(),
+    reason: text('reason').notNull(),
+    quoteId: uuid('quote_id').references(() => quotes.id, { onDelete: 'set null' }),
+    /** 快照：報價單刪除後仍查得到 */
+    quoteNo: text('quote_no'),
+    clientName: text('client_name'),
+    amount: money('amount'),
+    actor: text('actor').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('invoice_voids_period_no_key').on(t.periodStart, t.invoiceNo),
+    index('invoice_voids_quote_idx').on(t.quoteId),
+  ],
+)
+
 /* ------------------------------------------------------------------ */
 /* 專案（新網站製作 / 客製化外掛 / BUG 排除 / 其他）                        */
 /* ------------------------------------------------------------------ */

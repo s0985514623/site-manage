@@ -33,6 +33,8 @@ export const VIOLATION_TYPES = [
   'QUOTE_NO_TAKEN',
   'NO_MAIL_DOMAIN',
   'PROVIDER_LOCKED',
+  'INVOICE_ALREADY_VOIDED',
+  'VOID_PERIOD_CLOSED',
 ] as const
 export type ViolationType = (typeof VIOLATION_TYPES)[number]
 

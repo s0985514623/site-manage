@@ -25,6 +25,7 @@ tags:
   - name: project
   - name: line
   - name: ops
+  - name: invoice
 
 paths:
   /settings/quote-sending-mode:
@@ -465,6 +466,26 @@ paths:
       responses:
         '200': { description: 'ActionState；NOT_FOUND / PROVIDER_LOCKED' }
 
+  /quotes/{quoteId}/invoice/void:
+    post:
+      tags: [invoice]
+      operationId: voidInvoice
+      summary: 作廢報價單上的發票（原因必填、作廢日 ≤ 今天且 ≥ 開立日、不得晚於次期第一個月 15 日）；留紀錄、報價單回到未開發票
+      x-implementation: server-action
+      x-feature: features/invoice/作廢發票號碼.feature
+      responses:
+        '200': { description: 'ActionState；INVALID_ARGUMENT / NOT_FOUND / INVALID_QUOTE_STATUS / INVOICE_ALREADY_VOIDED / VOID_PERIOD_CLOSED' }
+
+  /invoices/voids:
+    post:
+      tags: [invoice]
+      operationId: voidBlankNumber
+      summary: 登記沒有對應報價單的作廢號碼（印壞、開錯）；必須在該期字軌內、沒登記在報價單上
+      x-implementation: server-action
+      x-feature: features/invoice/作廢發票號碼.feature
+      responses:
+        '200': { description: 'ActionState；INVALID_ARGUMENT / INVOICE_ALREADY_VOIDED / VOID_PERIOD_CLOSED' }
+
   /healthz:
     get:
       tags: [ops]
@@ -589,6 +610,8 @@ components:
         - QUOTE_NO_TAKEN
         - NO_MAIL_DOMAIN
         - PROVIDER_LOCKED
+        - INVOICE_ALREADY_VOIDED
+        - VOID_PERIOD_CLOSED
 
     ActionOk:
       type: object

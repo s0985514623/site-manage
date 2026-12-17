@@ -108,3 +108,17 @@ export function inAnyTrack(tracks: Track[], invoiceNo: string): boolean {
     (t) => t.prefix === parsed.prefix && parsed.number >= t.startNo && parsed.number <= t.endNo,
   )
 }
+
+/** 下一期的第一天：2026-11-01 → 2027-01-01 */
+export function nextPeriodStart(periodStart: DateStr): DateStr {
+  const [y, m] = periodStartOf(periodStart).split('-').map(Number)
+  return m === 11 ? `${y + 1}-01-01` : `${y}-${String(m + 2).padStart(2, '0')}-01`
+}
+
+/**
+ * 作廢期限：次期第一個月 15 日（營業稅申報期限）。超過只能改開折讓。
+ * 2026-11-01 → 2027-01-15
+ */
+export function voidDeadline(periodStart: DateStr): DateStr {
+  return `${nextPeriodStart(periodStart).slice(0, 7)}-15`
+}

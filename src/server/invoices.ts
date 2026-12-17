@@ -2,7 +2,7 @@ import { and, asc, desc, eq, gte, isNotNull, isNull, lt, ne } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { db } from '@/db'
-import { clients, invoiceTracks, notifications, quotes } from '@/db/schema'
+import { clients, invoiceTracks, invoiceVoids, notifications, quotes } from '@/db/schema'
 import { logActivity } from '@/lib/activity'
 import { today } from '@/lib/dates'
 import { env, features } from '@/lib/env'
@@ -18,6 +18,7 @@ import {
   periodStartOf,
   previousPeriodStart,
   unusedRanges,
+  voidDeadline,
   type NumberRange,
 } from '@/lib/invoice'
 import { pushToOwner, text } from '@/lib/line'
@@ -29,7 +30,11 @@ import { fail, formError, type ActionState } from '@/server/actions/helpers'
  * 發票：登記已開發票（收款前後皆可）、每期字軌（配號區間）、空白未使用號碼提醒。
  *
  * 號碼唯一性以「同一期」判斷而不是全域：字軌每年會重複配發。
- * 空白號碼 = 該期字軌範圍 − 該期報價單上登記的號碼。
+ * 空白號碼 = 該期字軌範圍 − 該期報價單上登記的號碼 − 該期作廢的號碼。
+ *
+ * 作廢（voidInvoice / voidBlankNumber）與清除（clearInvoice）不同：
+ * 作廢 = 發票真的開出去、事後在系統外作廢，留紀錄且號碼這一期不能再用；
+ * 清除 = 登記打錯（沒有真的開出），不留紀錄、號碼回到空白。
  */
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/
@@ -64,11 +69,24 @@ async function usedNumbersOf(periodStart: string, excludeQuoteId?: string) {
   return rows.map((r) => r.invoiceNo!)
 }
 
-/** 報價單頁預填用：今天所在期別的下一個空白號碼 */
+/** 該期作廢過的號碼 */
+async function voidedNumbersOf(periodStart: string) {
+  const rows = await db
+    .select({ invoiceNo: invoiceVoids.invoiceNo })
+    .from(invoiceVoids)
+    .where(eq(invoiceVoids.periodStart, periodStart))
+  return rows.map((r) => r.invoiceNo)
+}
+
+/** 報價單頁預填用：今天所在期別的下一個空白號碼（跳過作廢過的） */
 export async function suggestInvoiceNo(on: string = today()): Promise<string | null> {
   const period = periodStartOf(on)
-  const [tracks, used] = await Promise.all([tracksOf(period), usedNumbersOf(period)])
-  return nextUnused(tracks, used)
+  const [tracks, used, voided] = await Promise.all([
+    tracksOf(period),
+    usedNumbersOf(period),
+    voidedNumbersOf(period),
+  ])
+  return nextUnused(tracks, [...used, ...voided])
 }
 
 /* ------------------------------------------------------------------ */
@@ -101,7 +119,17 @@ export async function recordInvoice(
     invoiceNo = formatInvoiceNo(no.prefix, no.number)
 
     const period = periodStartOf(invoicedOn)
-    const [tracks, used] = await Promise.all([tracksOf(period), usedNumbersOf(period, quoteId)])
+    const [tracks, used, voided] = await Promise.all([
+      tracksOf(period),
+      usedNumbersOf(period, quoteId),
+      voidedNumbersOf(period),
+    ])
+    if (voided.includes(invoiceNo)) {
+      return fail(
+        'INVALID_ARGUMENT',
+        `${displayInvoiceNo(invoiceNo)} 在 ${describePeriod(period)} 已作廢，不可再使用，請改用新號碼`,
+      )
+    }
     if (tracks.length > 0 && !inAnyTrack(tracks, invoiceNo)) {
       return fail(
         'INVALID_ARGUMENT',
@@ -136,7 +164,7 @@ export async function recordInvoice(
   return { ok: true }
 }
 
-/** 打錯時用：清掉發票紀錄，回到「未開發票」 */
+/** 登記打錯（沒有真的開出這張）時用：清掉發票紀錄，回到「未開發票」，號碼回到空白 */
 export async function clearInvoice(quoteId: string, actor: string): Promise<ActionState> {
   const quote = await db.query.quotes.findFirst({ where: eq(quotes.id, quoteId) })
   if (!quote) return fail('NOT_FOUND', '找不到這張報價單')
@@ -152,6 +180,192 @@ export async function clearInvoice(quoteId: string, actor: string): Promise<Acti
     invoiceNo: quote.invoiceNo,
   })
   return { ok: true }
+}
+
+/* ------------------------------------------------------------------ */
+/* 作廢                                                                 */
+/* ------------------------------------------------------------------ */
+
+const REASON = z.string().trim().min(1, '請填寫作廢原因').max(200, '作廢原因最多 200 字')
+
+function isUniqueViolation(error: unknown): boolean {
+  const e = error as { code?: string; cause?: { code?: string } }
+  return e?.code === '23505' || e?.cause?.code === '23505'
+}
+
+/** 作廢日共用檢查：格式、不可晚於今天、不可超過該期的申報期限 */
+function checkVoidedOn(voidedOn: string, periodStart: string): ActionState | null {
+  if (!DATE.test(voidedOn)) return fail('INVALID_ARGUMENT', '請填寫作廢日')
+  if (voidedOn > today()) return fail('INVALID_ARGUMENT', '作廢日不可晚於今天')
+  const deadline = voidDeadline(periodStart)
+  if (voidedOn > deadline) {
+    return fail(
+      'VOID_PERIOD_CLOSED',
+      `${describePeriod(periodStart)}的發票只能在 ${deadline} 前作廢（營業稅申報期限），已超過請改開折讓`,
+    )
+  }
+  return null
+}
+
+class VoidConflict extends Error {}
+
+/**
+ * 報價單頁：作廢這張報價單上的發票。
+ * 留下作廢紀錄、報價單回到「未開發票」（之後可用新號碼重新登記）。
+ */
+export async function voidInvoice(
+  quoteId: string,
+  input: { reason: string; voidedOn?: string },
+  actor: string,
+): Promise<ActionState> {
+  const reason = REASON.safeParse(input.reason ?? '')
+  if (!reason.success) return formError(reason.error)
+  const voidedOn = (input.voidedOn ?? '').trim() || today()
+
+  const [quote] = await db
+    .select({
+      id: quotes.id,
+      quoteNo: quotes.quoteNo,
+      invoicedOn: quotes.invoicedOn,
+      invoiceNo: quotes.invoiceNo,
+      total: quotes.total,
+      clientName: clients.name,
+    })
+    .from(quotes)
+    .innerJoin(clients, eq(quotes.clientId, clients.id))
+    .where(eq(quotes.id, quoteId))
+  if (!quote) return fail('NOT_FOUND', '找不到這張報價單')
+  if (!quote.invoicedOn) return fail('INVALID_QUOTE_STATUS', '這張報價單沒有發票紀錄')
+  if (!quote.invoiceNo) {
+    return fail(
+      'INVALID_ARGUMENT',
+      '這筆發票紀錄沒有號碼，無法作廢。若是登記打錯，請用「清除發票紀錄」',
+    )
+  }
+  const { invoicedOn, invoiceNo } = quote
+
+  const period = periodStartOf(invoicedOn)
+  const bad = checkVoidedOn(voidedOn, period)
+  if (bad) return bad
+  if (voidedOn < invoicedOn) return fail('INVALID_ARGUMENT', '作廢日不可早於開立日')
+
+  try {
+    await db.transaction(async (tx) => {
+      // 條件式更新：連點或兩個分頁同時送出時，第二次會更新不到而失敗
+      const [row] = await tx
+        .update(quotes)
+        .set({ invoicedOn: null, invoiceNo: null, updatedAt: new Date() })
+        .where(
+          and(
+            eq(quotes.id, quoteId),
+            eq(quotes.invoiceNo, invoiceNo),
+            eq(quotes.invoicedOn, invoicedOn),
+          ),
+        )
+        .returning({ id: quotes.id })
+      if (!row) throw new VoidConflict()
+      await tx.insert(invoiceVoids).values({
+        invoiceNo,
+        periodStart: period,
+        invoicedOn,
+        voidedOn,
+        reason: reason.data,
+        quoteId,
+        quoteNo: quote.quoteNo,
+        clientName: quote.clientName,
+        amount: quote.total,
+        actor,
+      })
+    })
+  } catch (error) {
+    if (error instanceof VoidConflict) {
+      return fail('INVOICE_ALREADY_VOIDED', '這張發票已經作廢或紀錄剛被變更，請重新整理後再試')
+    }
+    if (isUniqueViolation(error)) {
+      return fail('INVOICE_ALREADY_VOIDED', `${displayInvoiceNo(invoiceNo)} 這一期已經作廢過`)
+    }
+    throw error
+  }
+
+  await logActivity(actor, 'quote.invoice_voided', 'quote', quoteId, {
+    quoteNo: quote.quoteNo,
+    invoicedOn,
+    invoiceNo,
+    voidedOn,
+    reason: reason.data,
+  })
+  return { ok: true }
+}
+
+/**
+ * 發票頁：登記沒有對應報價單的作廢號碼（印壞、開錯的空白發票），
+ * 否則這些號碼會被當成空白未使用上傳。號碼必須在該期字軌內、沒登記在報價單上。
+ */
+export async function voidBlankNumber(
+  input: { periodStart: string; invoiceNo: string; reason: string; voidedOn?: string },
+  actor: string,
+): Promise<ActionState> {
+  const periodStart = (input.periodStart ?? '').trim()
+  if (!DATE.test(periodStart) || periodStartOf(periodStart) !== periodStart) {
+    return fail('INVALID_ARGUMENT', '請選擇期別')
+  }
+  const no = parseInvoiceNo(input.invoiceNo ?? '')
+  if (!no) return fail('INVALID_ARGUMENT', '發票號碼格式為 2 碼英文 + 8 位數字，例如 AB-12345678')
+  const invoiceNo = formatInvoiceNo(no.prefix, no.number)
+  const reason = REASON.safeParse(input.reason ?? '')
+  if (!reason.success) return formError(reason.error)
+  const voidedOn = (input.voidedOn ?? '').trim() || today()
+
+  const bad = checkVoidedOn(voidedOn, periodStart)
+  if (bad) return bad
+  if (voidedOn < periodStart) return fail('INVALID_ARGUMENT', '作廢日不可早於該期第一天')
+
+  const [tracks, used] = await Promise.all([tracksOf(periodStart), usedNumbersOf(periodStart)])
+  if (!inAnyTrack(tracks, invoiceNo)) {
+    return fail(
+      'INVALID_ARGUMENT',
+      `${displayInvoiceNo(invoiceNo)} 不在 ${describePeriod(periodStart)} 登記的字軌內`,
+    )
+  }
+  if (used.includes(invoiceNo)) {
+    return fail(
+      'INVALID_ARGUMENT',
+      `${displayInvoiceNo(invoiceNo)} 已登記在報價單上，請到該報價單的「收款與發票」作廢`,
+    )
+  }
+
+  let id: string
+  try {
+    const [row] = await db
+      .insert(invoiceVoids)
+      .values({ invoiceNo, periodStart, voidedOn, reason: reason.data, actor })
+      .returning({ id: invoiceVoids.id })
+    id = row.id
+  } catch (error) {
+    if (isUniqueViolation(error)) {
+      return fail('INVOICE_ALREADY_VOIDED', `${displayInvoiceNo(invoiceNo)} 這一期已經作廢過`)
+    }
+    throw error
+  }
+
+  await logActivity(actor, 'invoice.voided', 'invoice_void', id, {
+    periodStart,
+    invoiceNo,
+    voidedOn,
+    reason: reason.data,
+  })
+  return { ok: true }
+}
+
+export type InvoiceVoid = typeof invoiceVoids.$inferSelect
+
+/** 報價單頁：這張單的作廢歷史（新到舊） */
+export async function listQuoteVoids(quoteId: string): Promise<InvoiceVoid[]> {
+  return db
+    .select()
+    .from(invoiceVoids)
+    .where(eq(invoiceVoids.quoteId, quoteId))
+    .orderBy(desc(invoiceVoids.createdAt))
 }
 
 /* ------------------------------------------------------------------ */
@@ -226,11 +440,13 @@ export type PeriodSummary = {
   tracks: (typeof invoiceTracks.$inferSelect & { total: number; used: number; unused: NumberRange[] })[]
   /** 該期登記的發票（含不在字軌內的） */
   invoices: { quoteId: string; quoteNo: string; invoiceNo: string; invoicedOn: string; clientName: string }[]
+  /** 該期作廢的號碼（不算空白） */
+  voids: InvoiceVoid[]
   unusedCount: number
 }
 
 export async function periodSummary(periodStart: string): Promise<PeriodSummary> {
-  const [tracks, invoices] = await Promise.all([
+  const [tracks, invoices, voids] = await Promise.all([
     tracksOf(periodStart),
     db
       .select({
@@ -250,8 +466,13 @@ export async function periodSummary(periodStart: string): Promise<PeriodSummary>
         ),
       )
       .orderBy(asc(quotes.invoiceNo)),
+    db
+      .select()
+      .from(invoiceVoids)
+      .where(eq(invoiceVoids.periodStart, periodStart))
+      .orderBy(asc(invoiceVoids.invoiceNo)),
   ])
-  const used = invoices.map((i) => i.invoiceNo!)
+  const used = [...invoices.map((i) => i.invoiceNo!), ...voids.map((v) => v.invoiceNo)]
   const withUsage = tracks.map((t) => {
     const unused = unusedRanges(t, used)
     const total = t.endNo - t.startNo + 1
@@ -262,6 +483,7 @@ export async function periodSummary(periodStart: string): Promise<PeriodSummary>
     periodStart,
     tracks: withUsage,
     invoices: invoices.map((i) => ({ ...i, invoiceNo: i.invoiceNo!, invoicedOn: i.invoicedOn! })),
+    voids,
     unusedCount: withUsage.reduce((n, t) => n + t.total - t.used, 0),
   }
 }
@@ -280,11 +502,20 @@ export async function listTrackPeriods(): Promise<string[]> {
 /* ------------------------------------------------------------------ */
 
 export function blankReminderLines(summary: PeriodSummary): string[] {
-  if (summary.tracks.length === 0) {
-    return ['這一期沒有登記字軌，無法算出空白號碼。請到後台「發票」頁補登記後查看。']
+  const lines =
+    summary.tracks.length === 0
+      ? ['這一期沒有登記字軌，無法算出空白號碼。請到後台「發票」頁補登記後查看。']
+      : summary.unusedCount === 0
+        ? ['這一期的號碼都用完了，沒有空白號碼。']
+        : summary.tracks.flatMap((t) => t.unused.map(describeRange))
+  if (summary.voids.length > 0) {
+    lines.push(
+      `本期作廢 ${summary.voids.length} 張（不是空白號碼，不要上傳）：${summary.voids
+        .map((v) => displayInvoiceNo(v.invoiceNo))
+        .join('、')}`,
+    )
   }
-  if (summary.unusedCount === 0) return ['這一期的號碼都用完了，沒有空白號碼。']
-  return summary.tracks.flatMap((t) => t.unused.map(describeRange))
+  return lines
 }
 
 /**

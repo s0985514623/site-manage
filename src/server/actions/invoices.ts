@@ -8,6 +8,8 @@ import {
   clearInvoice,
   deleteInvoiceTrack,
   recordInvoice,
+  voidBlankNumber,
+  voidInvoice,
 } from '@/server/invoices'
 import { type ActionState } from './helpers'
 
@@ -47,6 +49,41 @@ export async function clearInvoiceAction(
   const id = read(formData, 'id')
   const result = await clearInvoice(id, email)
   if (result.ok) revalidateInvoicePages(id)
+  return result
+}
+
+/** 報價單頁：作廢發票（真的開出去、事後在系統外作廢） */
+export async function voidInvoiceAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const email = await requireUser()
+  const id = read(formData, 'id')
+  const result = await voidInvoice(
+    id,
+    { reason: read(formData, 'reason'), voidedOn: read(formData, 'voidedOn') },
+    email,
+  )
+  if (result.ok) revalidateInvoicePages(id)
+  return result
+}
+
+/** 發票頁：登記沒有對應報價單的作廢號碼（印壞、開錯） */
+export async function voidBlankNumberAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const email = await requireUser()
+  const result = await voidBlankNumber(
+    {
+      periodStart: read(formData, 'periodStart'),
+      invoiceNo: read(formData, 'invoiceNo'),
+      reason: read(formData, 'reason'),
+      voidedOn: read(formData, 'voidedOn'),
+    },
+    email,
+  )
+  if (result.ok) revalidateInvoicePages()
   return result
 }
 

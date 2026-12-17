@@ -373,6 +373,26 @@ Table scheduled_tasks {
   Note: '每分鐘的 /api/cron/tick 搶佔 next_run_at 後執行；錯過多次只補跑一次'
 }
 
+Table invoice_voids {   // [NEW] 0011：作廢的發票號碼（系統外作廢，這裡只登記）
+  id            uuid          [pk]
+  invoice_no    text          [not null, note: 'AB12345678']
+  period_start  date          [not null, note: '期別（單月 1 日）；有報價單時依原開立日算']
+  invoiced_on   date          [note: '原開立日；沒有對應報價單（印壞、開錯）時為 NULL']
+  voided_on     date          [not null, note: '≤ 今天、≥ 開立日、≤ 次期第一個月 15 日']
+  reason        text          [not null]
+  quote_id      uuid          [note: '報價單刪除時變 NULL']
+  quote_no      text          [note: '快照']
+  client_name   text          [note: '快照']
+  amount        numeric(12,2) [note: '快照：報價單 total']
+  actor         text          [not null]
+  created_at    timestamptz   [not null]
+  indexes {
+    (period_start, invoice_no) [unique, name: 'invoice_voids_period_no_key']
+    quote_id
+  }
+  Note: '作廢過的號碼這一期不能再登記、不算空白未使用；同一期同號碼只能作廢一次'
+}
+
 // ───────────────────────────── Refs ─────────────────────────────
 
 Ref: contacts.client_id > clients.id [delete: cascade]
@@ -397,3 +417,4 @@ Ref: updates.project_id > projects.id [delete: cascade]              // [NEW]
 Ref: updates.site_id > sites.id [delete: cascade]                    // [NEW]
 Ref: update_images.update_id > updates.id [delete: cascade]          // [NEW]
 Ref: mail_checks.service_id > services.id [delete: cascade]          // [NEW]
+Ref: invoice_voids.quote_id > quotes.id [delete: set null]          // [NEW]

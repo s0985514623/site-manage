@@ -38,11 +38,11 @@ import {
   deleteAttachment,
   uploadAttachment,
 } from '@/server/actions/attachments'
-import { clearInvoiceAction, recordInvoiceAction } from '@/server/actions/invoices'
-import { suggestInvoiceNo } from '@/server/invoices'
+import { clearInvoiceAction, recordInvoiceAction, voidInvoiceAction } from '@/server/actions/invoices'
+import { listQuoteVoids, suggestInvoiceNo } from '@/server/invoices'
 import { isQuoteDeletable } from '@/server/quotes/delete'
 import { quoteRecipients } from '@/server/queries'
-import { displayInvoiceNo } from '@/lib/invoice'
+import { displayInvoiceNo, periodStartOf, voidDeadline } from '@/lib/invoice'
 import { displayQuoteStatus, QUOTE_DISPLAY_LABEL, QUOTE_DISPLAY_TONE } from '@/lib/quote-display'
 
 export const dynamic = 'force-dynamic'
@@ -125,6 +125,7 @@ export default async function QuoteDetailPage({
     !quote.invoicedOn && (quote.paidOn || quote.status === 'sent' || quote.status === 'accepted')
       ? await suggestInvoiceNo()
       : null
+  const invoiceVoids = await listQuoteVoids(quote.id)
 
   // 上傳的報價單沒有明細：標記已續約時改由管理者勾選這個網站要推進的項目
   const canRenewUploaded =
@@ -479,7 +480,10 @@ export default async function QuoteDetailPage({
         </div>
       </Card>
 
-      {(quote.paidOn || quote.status === 'sent' || quote.status === 'accepted') && (
+      {(quote.paidOn ||
+        quote.status === 'sent' ||
+        quote.status === 'accepted' ||
+        invoiceVoids.length > 0) && (
         <Card
           title="收款與發票"
           description="登記收款等於客戶已同意。收款不會自動推進到期日，續約仍請按「標記已續約」。發票可以在收款前或收款後登記"
@@ -542,14 +546,44 @@ export default async function QuoteDetailPage({
                       </>
                     )}
                   </p>
-                  <ConfirmForm
-                    action={clearInvoiceAction}
-                    label="清除發票紀錄"
-                    confirmLabel="確定清除"
-                    message="只清除系統裡的紀錄（回到未開發票），不會作廢實際的發票。"
-                  >
-                    <input type="hidden" name="id" value={quote.id} />
-                  </ConfirmForm>
+                  <div className="flex w-full flex-wrap items-start gap-3">
+                    {quote.invoiceNo && (
+                      <Disclosure label="作廢發票">
+                        <ActionForm action={voidInvoiceAction} submitLabel="確定作廢" submitVariant="danger">
+                          <input type="hidden" name="id" value={quote.id} />
+                          <p className="mb-4 text-xs text-muted">
+                            發票已經開給客戶、事後在系統外（財政部平台或開立系統）作廢了，才在這裡登記。
+                            作廢後這張報價單回到「未開發票」，可以用新號碼重新登記；
+                            {displayInvoiceNo(quote.invoiceNo)} 這一期不能再用，也不算空白號碼。
+                            作廢日不得晚於 {voidDeadline(periodStartOf(quote.invoicedOn))}（申報期限），超過請改開折讓。
+                          </p>
+                          <div className="grid gap-4 sm:grid-cols-2">
+                            <Field label="作廢原因" required className="sm:col-span-2">
+                              <Input name="reason" required maxLength={200} placeholder="例：客戶要求更改抬頭" />
+                            </Field>
+                            <Field label="作廢日" required>
+                              <Input
+                                name="voidedOn"
+                                type="date"
+                                required
+                                defaultValue={today()}
+                                min={quote.invoicedOn}
+                                max={today()}
+                              />
+                            </Field>
+                          </div>
+                        </ActionForm>
+                      </Disclosure>
+                    )}
+                    <ConfirmForm
+                      action={clearInvoiceAction}
+                      label="清除發票紀錄"
+                      confirmLabel="確定清除"
+                      message="登記打錯（沒有真的開出這張）才用：只清除系統裡的紀錄、不留作廢紀錄，號碼回到空白。發票真的開出去又作廢了，請改用「作廢發票」。"
+                    >
+                      <input type="hidden" name="id" value={quote.id} />
+                    </ConfirmForm>
+                  </div>
                 </div>
               ) : (
                 <>
@@ -589,6 +623,23 @@ export default async function QuoteDetailPage({
                     </ActionForm>
                   </Disclosure>
                 </>
+              )}
+              {invoiceVoids.length > 0 && (
+                <div className="mt-4">
+                  <h5 className="mb-2 text-xs font-bold text-muted">作廢紀錄</h5>
+                  <ul className="space-y-1 text-sm">
+                    {invoiceVoids.map((v) => (
+                      <li key={v.id}>
+                        <Badge tone="neutral">已作廢</Badge>{' '}
+                        <span className="tabular font-medium">{displayInvoiceNo(v.invoiceNo)}</span>
+                        <span className="text-muted">
+                          {v.invoicedOn && <>（開立 <span className="tabular">{formatTw(v.invoicedOn)}</span>）</>}
+                          ，作廢 <span className="tabular">{formatTw(v.voidedOn)}</span>：{v.reason}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               )}
             </div>
           </div>
