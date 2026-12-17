@@ -102,6 +102,13 @@
 - 目前的值不在清單或不適用該類型時，選單仍列出它（不在清單的標「（不在清單）」），存檔不會被清掉。
 - 轉維運表單每一列也有供應商選單（依該列類型過濾），建立的服務項目帶上供應商。
 
+### A2 網站安全強化（2026-12-04 追加）
+- 每個 A2 網站放 mu-plugin `wp-content/mu-plugins/ren-hardening.php`（母檔在主機 `~/backups/_hardening/`）：`DISALLOW_FILE_EDIT`、關閉 xmlrpc 與 pingback、未登入時移除 `/wp/v2/users`、`?author=` 轉回首頁。刪檔即復原；新網站上線也放一份。
+- 選 mu-plugin 而非改 `wp-config.php`：不動設定檔、可一次復原、所有站同一份。
+- Elementor Pro 沒授權的站，Elementor 本體不超過 Pro 版本（舊 Pro 配新本體會壞版面）；要升級需先續購 Pro。
+- 九如、ren-codes 已關 `WP_DEBUG`／`WP_DEBUG_LOG`（Deprecated 洗出 400MB+），舊 log 封存在 `~/backups/<站>/debug-*.log.gz`。
+- 不在範圍：sonax（已轉址到 shop.sonax.com.tw）、Livacademy（closed）、digiyouth（外部連不到）。
+
 ### 近況（2026-11-24 追加）
 - 專案頁與網站頁各有「近況」對話串：每則文字＋最多 10 張圖片（合計 10MB），依時間由舊到新、最新在最下面。
 - 圖片只收 JPG／PNG／WebP（瀏覽器能直接顯示）；送出前在瀏覽器把大圖縮到長邊 1920px 的 JPEG。可貼上、拖曳圖片，Ctrl+Enter 送出。
