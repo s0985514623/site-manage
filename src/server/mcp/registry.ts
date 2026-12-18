@@ -80,6 +80,7 @@ export const ID_LABEL: Record<string, string> = {
   milestoneId: '里程碑',
   quoteId: '報價單',
   planId: '方案範本',
+  itemId: '報價明細',
   entityId: '對象',
 }
 

@@ -363,6 +363,8 @@ const ACTIVITY_DETAIL_KEYS = new Set([
   'pushed', 'quoteNo', 'quoteTriggerDays', 'quoteWindowDays', 'reason', 'reauthRequired',
   'recipients', 'recovered', 'removed', 'scope', 'secretChanged', 'siteId', 'sizeBytes', 'source',
   'startNo', 'status', 'synced', 'to', 'tool', 'total', 'type', 'updateId', 'voidedOn',
+  // quote.updated（src/server/quotes/edit.ts 的 QuoteUpdatedDetail）
+  'fields', 'totalBefore', 'itemsAdded', 'itemsRemoved', 'itemsChanged', 'released', 'revertedToDraft',
 ])
 
 type DetailValue = string | number | boolean | null | (string | number | boolean | null)[]

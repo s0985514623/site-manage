@@ -2,13 +2,25 @@ import { eq } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { db } from '@/db'
-import { clients, plans, projects, quoteItems, quotes, sites, taxModeEnum } from '@/db/schema'
+import { clients, plans, projects, quoteItems, quotes, sites } from '@/db/schema'
 import { logActivity } from '@/lib/activity'
 import { plusDays, today } from '@/lib/dates'
 import { computeTotals, fromCents, lineAmountCents, toCents, type TaxMode } from '@/lib/money'
 import { nextQuoteNo } from '@/lib/quote-no'
 import { getSettings } from '@/lib/settings'
 import { fail, formError, type ActionState } from '@/server/actions/helpers'
+
+import {
+  CURRENCY,
+  CURRENCY_MESSAGE,
+  QUOTE_NO,
+  QUOTE_NO_MESSAGE,
+  TAX_MODES,
+  UUID,
+  isRealDate,
+  isUniqueViolation,
+  quoteItemSchema,
+} from './validation'
 
 /**
  * 手動建立報價單（source = generated）：管理者自行輸入明細，系統畫 PDF。
@@ -58,38 +70,6 @@ export type ManualQuoteInput = {
 
 type CreatedAction = 'quote.created_manually' | 'quote.created_from_project'
 
-const DATE = /^\d{4}-\d{2}-\d{2}$/
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const TAX_MODES = taxModeEnum.enumValues as readonly string[]
-
-/** 格式正確且真的存在的日期（擋掉 2026-13-40、2026-02-30） */
-function isRealDate(v: string): boolean {
-  if (!DATE.test(v)) return false
-  const d = new Date(`${v}T00:00:00Z`)
-  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v
-}
-
-const itemSchema = z.object({
-  description: z.string().trim().min(1, '請填寫項目說明'),
-  specNote: z.string().trim().optional(),
-  quantity: z
-    .string()
-    .trim()
-    .refine((v) => v !== '' && Number.isFinite(Number(v)) && Number(v) > 0, '數量必須大於 0'),
-  unit: z.string().trim().min(1).default('式'),
-  unitPrice: z
-    .string()
-    .trim()
-    .min(1, '請填寫單價')
-    .refine((v) => Number.isFinite(Number(v)) && Number(v) >= 0, '單價不可為負數'),
-  planId: z.string().trim().optional(),
-})
-
-function isUniqueViolation(error: unknown): boolean {
-  const e = error as { code?: string; cause?: { code?: string } }
-  return e?.code === '23505' || e?.cause?.code === '23505'
-}
-
 export async function createManualQuote(
   input: ManualQuoteInput,
   actor: string,
@@ -121,7 +101,7 @@ export async function createGeneratedQuote(
       planId: i.planId || undefined,
     }
   })
-  const parsed = z.array(itemSchema).min(1, '請至少填一個報價項目').safeParse(filled)
+  const parsed = z.array(quoteItemSchema).min(1, '請至少填一個報價項目').safeParse(filled)
   if (!parsed.success) return formError(parsed.error)
 
   /* ---------- 其他欄位 ---------- */
@@ -134,13 +114,13 @@ export async function createGeneratedQuote(
   if (taxModeRaw && !TAX_MODES.includes(taxModeRaw)) return fail('INVALID_ARGUMENT', '稅別不正確')
 
   const currencyRaw = input.currency?.trim().toUpperCase()
-  if (currencyRaw && !/^[A-Z]{3}$/.test(currencyRaw)) {
-    return fail('INVALID_ARGUMENT', '幣別請用三碼代碼（例如 TWD、USD）')
+  if (currencyRaw && !CURRENCY.test(currencyRaw)) {
+    return fail('INVALID_ARGUMENT', CURRENCY_MESSAGE)
   }
 
   const quoteNoInput = input.quoteNo?.trim()
-  if (quoteNoInput && !/^[\w-]{1,40}$/.test(quoteNoInput)) {
-    return fail('INVALID_ARGUMENT', '單號只能用英數字、底線或減號（最多 40 字）')
+  if (quoteNoInput && !QUOTE_NO.test(quoteNoInput)) {
+    return fail('INVALID_ARGUMENT', QUOTE_NO_MESSAGE)
   }
 
   /* ---------- 客戶、網站、專案 ---------- */

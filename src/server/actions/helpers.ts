@@ -35,6 +35,8 @@ export const VIOLATION_TYPES = [
   'PROVIDER_LOCKED',
   'INVOICE_ALREADY_VOIDED',
   'VOID_PERIOD_CLOSED',
+  /** 編輯報價單時版本（updated_at）不符：開啟編輯後被別的分頁／MCP 改過 */
+  'QUOTE_MODIFIED',
 ] as const
 export type ViolationType = (typeof VIOLATION_TYPES)[number]
 

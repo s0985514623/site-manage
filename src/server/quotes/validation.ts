@@ -1,0 +1,50 @@
+import { z } from 'zod'
+
+import { taxModeEnum } from '@/db/schema'
+
+/**
+ * 報價單建立（manual.ts）與編輯（edit.ts）共用的驗證規則。
+ * 兩邊一定要用同一套，否則「建得出來卻改不回去」或反過來。
+ */
+
+export const DATE = /^\d{4}-\d{2}-\d{2}$/
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+export const TAX_MODES = taxModeEnum.enumValues as readonly string[]
+
+/** 單號：英數字、底線、減號，最多 40 字 */
+export const QUOTE_NO = /^[\w-]{1,40}$/
+export const QUOTE_NO_MESSAGE = '單號只能用英數字、底線或減號（最多 40 字）'
+
+/** 幣別：三碼大寫代碼（呼叫端先 toUpperCase） */
+export const CURRENCY = /^[A-Z]{3}$/
+export const CURRENCY_MESSAGE = '幣別請用三碼代碼（例如 TWD、USD）'
+
+/** 格式正確且真的存在的日期（擋掉 2026-13-40、2026-02-30） */
+export function isRealDate(v: string): boolean {
+  if (!DATE.test(v)) return false
+  const d = new Date(`${v}T00:00:00Z`)
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v
+}
+
+/** 一列報價明細（說明必填、數量 > 0、單價 >= 0；單位預設「式」） */
+export const quoteItemSchema = z.object({
+  description: z.string().trim().min(1, '請填寫項目說明'),
+  specNote: z.string().trim().optional(),
+  quantity: z
+    .string()
+    .trim()
+    .refine((v) => v !== '' && Number.isFinite(Number(v)) && Number(v) > 0, '數量必須大於 0'),
+  unit: z.string().trim().min(1).default('式'),
+  unitPrice: z
+    .string()
+    .trim()
+    .min(1, '請填寫單價')
+    .refine((v) => Number.isFinite(Number(v)) && Number(v) >= 0, '單價不可為負數'),
+  planId: z.string().trim().optional(),
+})
+
+/** Postgres 唯一索引衝突（23505），drizzle 有時包在 cause 裡 */
+export function isUniqueViolation(error: unknown): boolean {
+  const e = error as { code?: string; cause?: { code?: string } }
+  return e?.code === '23505' || e?.cause?.code === '23505'
+}

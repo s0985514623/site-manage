@@ -664,6 +664,7 @@ components:
         - PROVIDER_LOCKED
         - INVOICE_ALREADY_VOIDED
         - VOID_PERIOD_CLOSED
+        - QUOTE_MODIFIED
 
     ActionOk:
       type: object

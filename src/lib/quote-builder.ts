@@ -389,15 +389,12 @@ export function buildItems(
     const override = overrides.get(service.id)
     // 期數：一次續幾個週期（年繳項目就是幾年），預設 1
     const periods = override?.periods ?? 1
-    const periodStart = renewalPeriodStart(service.expiresAt)
-    const periodEnd = advanceByCycle(service.expiresAt, cycle, periods)
+    const { periodStart, periodEnd, periodLine: period } = renewalPeriod(service, periods)
     const price = override?.unitPrice ?? service.priceAmount ?? '0'
 
     const specNote =
       service.specNote ??
       (service.planId ? (specByPlanId.get(service.planId) ?? null) : null)
-
-    const period = `${SERVICE_TYPE_LABEL[service.type]}使用期間為 ${formatPeriod(periodStart, periodEnd)}`
 
     /**
      * 名稱欄：項目名稱 + 類型 + 續約。
@@ -422,6 +419,32 @@ export function buildItems(
       sortOrder: index,
     }
   })
+}
+
+/**
+ * 續約明細的期間：起日 = 該項目自己到期日的隔天，迄日 = 到期日 + 期數 × 計費週期；
+ * periodLine 是規格說明最後那行「<類型>使用期間為 …」。
+ * buildItems（開單）與編輯草稿改期數（src/server/quotes/edit.ts）共用。
+ */
+export function renewalPeriod(
+  service: Pick<Service, 'type' | 'expiresAt' | 'billingCycle'>,
+  periods: number,
+): { periodStart: DateStr; periodEnd: DateStr; periodLine: string } {
+  const periodStart = renewalPeriodStart(service.expiresAt)
+  const periodEnd = advanceByCycle(service.expiresAt, service.billingCycle as BillingCycle, periods)
+  return {
+    periodStart,
+    periodEnd,
+    periodLine: `${SERVICE_TYPE_LABEL[service.type]}使用期間為 ${formatPeriod(periodStart, periodEnd)}`,
+  }
+}
+
+/** 匯款期限的預設文字（{date} 代入錨點到期日）。開單與編輯草稿重算錨點共用 */
+export function renewalPaymentNote(config: Pick<Settings, 'quotePaymentNote'>, anchorDate: DateStr): string {
+  return (
+    config.quotePaymentNote ??
+    '請於到期日{date}前完成匯款，以避免網域或主機遭服務商釋出影響使用權利'
+  ).replace('{date}', formatTw(anchorDate))
 }
 
 /** 手動開立時，管理者對單一項目調整的期數與單價 */
@@ -508,10 +531,7 @@ export async function createQuoteForGroup(
    * 匯款期限以「錨點到期日」為準，而不是報價單有效期限：
    * 客戶真正該在意的是最早那一項什麼時候斷線。
    */
-  const paymentNote = (
-    config.quotePaymentNote ??
-    '請於到期日{date}前完成匯款，以避免網域或主機遭服務商釋出影響使用權利'
-  ).replace('{date}', formatTw(group.anchorDate))
+  const paymentNote = renewalPaymentNote(config, group.anchorDate)
 
   return db.transaction(async (tx) => {
     const quoteNo = await nextQuoteNo(tx, issueDate)
