@@ -175,6 +175,12 @@ Feature: AI 透過 MCP 查詢資料
       When AI 助理呼叫所有讀取工具
       Then 回應都不應包含密碼明文或密文、EPP Code 明文或密文、權杖雜湊、檔案內容
 
+    Example: 稽核紀錄的細節只回傳白名單欄位
+      Given 稽核紀錄中有 Google 日曆連結（含日曆 ID）、連結失敗（含原始錯誤文字）與新增客戶的紀錄
+      When AI 助理呼叫 list_activity
+      Then 回應不應包含日曆 ID 與原始錯誤文字
+      And 新增客戶紀錄的細節應只有 name
+
   Rule: 後置（狀態）- 稽核
 
     Example: 讀取工具記錄回傳筆數

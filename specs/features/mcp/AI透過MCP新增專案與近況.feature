@@ -130,6 +130,15 @@ Feature: AI 透過 MCP 新增專案與近況
       When AI 助理呼叫工具 "update_project"，專案 id "not-a-uuid"、名稱 "x"
       Then 工具呼叫失敗，原因為 NOT_FOUND
 
+    Example: 不可以透過 MCP 改專案所屬客戶
+      Given 系統中有以下專案：
+        | name       | client   | category |
+        | 青禾新官網 | 青禾設計 | new_site |
+      When AI 助理呼叫工具 "update_project"，專案 "青禾新官網"、客戶 "藍海貿易"
+      Then 工具呼叫失敗
+      And 專案 "青禾新官網" 的客戶仍為 "青禾設計"
+      # owner 決定（P1）：改客戶只能在後台做；update_project 沒有 clientId 參數，傳了就是參數錯誤
+
   Rule: 里程碑 - 新增與更新
 
     Example: 在專案新增時程

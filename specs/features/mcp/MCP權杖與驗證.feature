@@ -17,6 +17,18 @@ Feature: MCP 權杖與驗證
       When 管理者產生 API 權杖，名稱 "Orca"、權限 "admin"
       Then 操作失敗，原因為 INVALID_ARGUMENT
 
+    Example: 權杖名稱與既有權杖相同時無法產生
+      Given 管理者已產生 API 權杖 "Orca"（read）
+      When 管理者產生 API 權杖，名稱 "Orca"、權限 "read_write"
+      Then 操作失敗，原因為 INVALID_ARGUMENT
+
+    Example: 權杖名稱與已撤銷的權杖相同時也無法產生
+      Given 管理者已產生 API 權杖 "Orca"（read）
+      And 管理者撤銷 API 權杖 "Orca"
+      When 管理者產生 API 權杖，名稱 "Orca"、權限 "read"
+      Then 操作失敗，原因為 INVALID_ARGUMENT
+      # 稽核 actor 是 mcp:<名稱>，重名就分不出是哪一支做的
+
   Rule: 後置（狀態）- 明文只回傳一次，資料庫只存雜湊
 
     Example: 產生權杖後只回傳一次明文，資料庫不保存明文
@@ -60,6 +72,31 @@ Feature: MCP 權杖與驗證
       Given 管理者已產生 API 權杖 "Orca"（read）
       When AI 助理以 GET 連線 MCP
       Then 回應的 HTTP 狀態碼應為 405
+
+  Rule: 前置（參數）- 請求內容上限 256KB，邊讀邊算，超過立即中止
+
+    Example: Content-Length 超過 256KB 時回應 413
+      Given 管理者已產生 API 權杖 "Orca"（read）
+      When AI 助理送出 Content-Length 為 300KB 的請求
+      Then 回應的 HTTP 狀態碼應為 413
+
+    Example: 未帶 Content-Length 的分段請求超過 256KB 時回應 413
+      Given 管理者已產生 API 權杖 "Orca"（read）
+      When AI 助理以分段傳送送出 300KB 的請求
+      Then 回應的 HTTP 狀態碼應為 413
+      And 伺服器不應讀完整個請求內容
+
+    Example: Content-Length 謊報時以實際讀到的內容計算
+      Given 管理者已產生 API 權杖 "Orca"（read）
+      When AI 助理送出 Content-Length 寫 100、實際 300KB 的請求
+      Then 回應的 HTTP 狀態碼應為 413
+
+  Rule: 前置（參數）- id 格式不正確一律視為找不到
+
+    Example: 所有工具的 id 參數格式不正確時都回應 NOT_FOUND
+      Given 管理者已產生 API 權杖 "Orca"（read_write）
+      When AI 助理以格式不正確的 id 呼叫每一支有 id 參數的工具
+      Then 每次工具呼叫都應失敗，原因為 NOT_FOUND
 
   Rule: 後置（回應）- 工具清單依權杖權限過濾
 

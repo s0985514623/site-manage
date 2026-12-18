@@ -57,10 +57,17 @@ Feature: AI 透過 MCP 建立報價單
       When AI 助理呼叫工具 "create_quote"，客戶 "青禾設計"、標題 "加購"、單號 "Q-001"
       Then 工具呼叫失敗，原因為 QUOTE_NO_TAKEN
 
-  Rule: 前置（狀態）- 網站必須屬於該客戶
+  Rule: 前置（狀態）- 網站與專案必須屬於該客戶
 
     Example: 網站不屬於該客戶時失敗
       When AI 助理呼叫工具 "create_quote"，客戶 "藍海貿易"、網站 "青禾官網"
+      Then 工具呼叫失敗，原因為 SITE_CLIENT_MISMATCH
+
+    Example: 專案不屬於該客戶時失敗
+      Given 系統中有以下專案：
+        | name     | client   | category |
+        | 青禾改版 | 青禾設計 | other    |
+      When AI 助理呼叫工具 "create_quote"，客戶 "藍海貿易"、專案 "青禾改版"
       Then 工具呼叫失敗，原因為 SITE_CLIENT_MISMATCH
 
   Rule: 後置（狀態）- 方案範本帶入
