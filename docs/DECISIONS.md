@@ -2,7 +2,7 @@
 
 > 給下一次對話（人或 AI）快速接手用。每條決策都寫「決定了什麼」＋「為什麼／怎麼套用」。
 > 細節規格看 `specs/`，實作計畫看 `plans/site-ops-expansion/`，澄清問答原文看 `specs/clarify/2026-11-16-1046.md`。
-> 最後更新：2026-12-18（MCP 地基：api_tokens、/api/mcp、客戶／網站服務層）
+> 最後更新：2026-12-18（草稿報價單編輯＋MCP update_quote）
 
 ---
 
@@ -61,11 +61,29 @@
   - 單號沿用 `YYMMDD`／`YYMMDD-2`，可自填，重複回 `QUOTE_NO_TAKEN`（Q2）；同時建立撞到唯一索引時自動重算編號。
   - 開立日、有效期限、稅別、幣別、交付方式、備註、條款可自訂（預設吃設定）；明細可增減列、可填規格說明、可從方案範本帶入（只補空白欄位）。
   - 合計 0 元允許（贈送項目），表單與報價單頁顯示提醒（Q6）。0 元報價單不進收款追蹤（`registerPayment` 不收 0 元，否則同意後會每 3 天提醒、永遠停不下來）。
-  - **不涵蓋代管服務項目**、不碰 `current_quote_id`（Q5）；要續約用「開立續約報價單」。不做轉訂單（Q3），草稿明細編輯列下一期（Q4）。
+  - **不涵蓋代管服務項目**、不碰 `current_quote_id`（Q5）；要續約用「開立續約報價單」。不做轉訂單（Q3）。草稿明細編輯原列下一期（Q4），2026-12-18 已做，見下方「編輯草稿報價單」。
   - 建立後停在草稿、不推 LINE、不寄信，稽核 `quote.created_manually`。「從專案產生報價草稿」改走同一套 `createGeneratedQuote`（行為不變，稽核仍為 `quote.created_from_project`）。
   - 「續約報價」判斷（`isRenewalQuote`）改為：綁網站、非專案，且有到期錨點或是上傳的 PDF。手動建立的報價單（沒有錨點）信件、PDF 檔名、LINE 訊息都不寫「續約」。
   - 未收款追蹤：沒有錨點的報價單（手動建立、只掛客戶、上傳在網站底下）比照專案報價，客戶同意後 14 天起提醒。
 - 防漏四件套全做：報價追蹤（`quote_followup_days`）、收款追蹤（`paid_on`/`paid_amount`）、排程掛掉告警、每週週報。
+
+### 編輯草稿報價單（2026-12-18 追加，分支 `s0985514623/feat-quote-edit`）
+- 報價單頁「編輯」→ `/quotes/[id]/edit`；MCP `update_quote`。兩邊共用服務層 `updateQuote`（`src/server/quotes/edit.ts`，規則寫在檔頭），規格 `specs/features/quote/管理者編輯草稿報價單.feature`、`specs/features/mcp/AI透過MCP修改報價單.feature`。計畫與 owner 決定見 Orca 計畫檔 `plan-quote-edit.md`、`decisions-quote-edit.md`。
+- **owner 決定**：
+  - Q1 只有草稿、等你確認可以改（且沒寄出、沒收款、沒發票）。等你確認的單存檔時同一個交易退回草稿、`line_pushed_at` 清空、作廢未使用的 LINE token、涵蓋服務退回 `drafted`。
+  - Q2 改完不重推 LINE、不寄信，由管理者在後台按寄出。
+  - Q3 續約單移除續約明細 = 該服務放回待處理（同刪除報價單）；頁面提示排程之後可能再開草稿、客戶不續請停用服務。至少要留一列續約明細。
+  - Q4 續約單可加非代管的自由明細；標記已續約只推進代管項目。
+  - **Q5 上傳的 PDF 報價單不能編輯**（與計畫建議不同）：後台不顯示編輯、直接打網址導回報價單頁，服務層與 MCP 回 `INVALID_QUOTE_STATUS`。
+  - Q6 已寄出的單不能改回草稿，取消後重開。
+  - Q7 修改歷史只記稽核 `quote.updated`（`fields`、`totalBefore`、`total`、`itemsAdded/Removed/Changed`、`released`、`revertedToDraft`，皆在 MCP `list_activity` 白名單），不做版本還原、不顯示歷史卡片。
+  - Q8 同一輪做 MCP `update_quote`。Q9 一般報價單可以換客戶，網站／專案要跟著換成新客戶的，頁面提示收件人會變。Q10 改開立日不自動重編單號。Q11 擋同時編輯。
+- **兩種編輯模式**：一般單（手動、專案、MCP 建立）表頭與明細全部可改，驗證與手動建立共用 `src/server/quotes/validation.ts`；續約單（明細有 `service_id`）客戶／網站／專案／幣別鎖定，續約明細數量 = 期數（1～10 整數）、單位鎖定，`period_end` 與「使用期間」那行用 `renewalPeriod()` 重算（標記已續約靠它推到期日）；移除錨點那列時錨點改為剩下最早到期的，匯款期限若是系統原文就跟著重算。
+- 明細整份取代：既有列帶 `itemId`（保留 id），新列不帶，順序即排序；`service_id` 不能從外部指定。金額用這張單自己的稅率重算。
+- **樂觀鎖**：版本 = `quotes.updated_at` 的 ISO 字串（不加欄位、**不需要 migration**）；交易內 `SELECT … FOR UPDATE` 後在 JS 比較，不符回新違規類型 `QUOTE_MODIFIED`。後台必帶，MCP 選填（`get_quote` 的 `updatedAt`）。
+- PDF 本來就是即時渲染、不快取，改完檢視或寄出的就是新版；寄出搶佔與編輯的列鎖互斥，不會寄出舊版。
+- **與計畫的差異**：上傳單編輯（原 T4）不做（Q5）；`/quotes/new` 與編輯頁共用選單資料 `src/app/(dashboard)/quotes/_form-options.ts`；MCP 表頭欄位傳 `null` = 清空。
+- **已知問題（未修）**：條款清空後 PDF 仍印設定頁的條款——`quote.terms` 空字串存成 `null`，而 PDF 是 `quote.terms ?? settings.quoteTerms`。手動建立也一樣，之後另案處理。
 
 ### 報價單狀態篩選（2026-11-26 追加）
 - 報價單列表上方有狀態篩選（全部＋7 種狀態，各帶張數），用 `?status=` 網址參數，跟專案列表同一種做法。
@@ -98,10 +116,10 @@
 - **客戶／網站服務層**：寫入邏輯從 server action 抽到 `src/server/clients.ts`、`src/server/sites.ts`（patch 語意：沒傳 = 維持原值、空字串 = 清空；網站不能換客戶）。action 只剩 FormData 解析＋revalidate／redirect，行為以 `tests/regression/client-site-actions.test.ts` 鎖住（舊版與新版 action 都通過同一組測試）。
 - 讀取回傳（Q6）：客戶／網站自由備註、聯絡人 email／電話**要回傳**；帳密密文、EPP Code、權杖、檔案本體**永不回傳**（線 R 的 dto.ts 負責）。
 - 報價（Q7）停草稿不寄出；範圍（Q8）含聯絡人、里程碑，不含服務項目／收款／發票／轉維運；新網站專案改完成（Q9）回 `handoverRequired: true` 並提示到後台。
-- **工具清單（2026-12-18 三條線整合後，共 29 支）**：唯讀權杖看得到 17 支讀取；讀寫權杖再加 12 支寫入；沒有 `delete_` 工具（`tests/features/mcp/MCP權杖與驗證.test.ts` 鎖住完整清單）。
+- **工具清單（2026-12-18 三條線整合後共 29 支；加上 update_quote 後 30 支）**：唯讀權杖看得到 17 支讀取；讀寫權杖再加 13 支寫入；沒有 `delete_` 工具（`tests/features/mcp/MCP權杖與驗證.test.ts` 鎖住完整清單）。
   - 讀取（線 R，`tools/read-*.ts`）：`search`、`list_clients`、`get_client`、`list_contacts`、`list_sites`、`get_site`、`list_services`、`list_projects`、`get_project`、`list_milestones`、`list_updates`、`list_quotes`、`get_quote`、`get_invoice_period`、`list_reference_data`、`list_activity`；加上地基的 `whoami`。回傳都經過 `src/server/mcp/dto.ts` 白名單；「所有讀取工具不回傳敏感欄位」測試對照全部 access = read 的工具（含 `whoami`），新增讀取工具沒補參數會失敗。
   - 寫入 W1（`tools/write-clients-sites.ts`）：`create_client`、`update_client`、`create_contact`、`update_contact`、`create_site`、`update_site`。
-  - 寫入 W2（`tools/write-projects.ts`）：`create_project`、`update_project`、`add_milestone`、`update_milestone`、`add_update`、`create_quote`。
+  - 寫入 W2（`tools/write-projects.ts`）：`create_project`、`update_project`、`add_milestone`、`update_milestone`、`add_update`、`create_quote`、`update_quote`（2026-12-18 追加，見「編輯草稿報價單」）。
   - **與原計畫的差異**：W1 的 `save_contact` 拆成 `create_contact`／`update_contact`（服務層 `src/server/clients.ts` 新增 `createContact`／`updateContact`，`saveContact` 改回傳 id）；W2 的 `set_project_status` 併入 `update_project`（不能改客戶，見下方 P1；傳 `status`，new_site 改完成時回 `handoverRequired`），`toggle_milestone` 併入 `update_milestone`（傳 `done`）。讀取多了 `list_contacts`、`list_milestones`。
 - **Code Review 後補強（2026-12-18）**：
   - 權杖名稱不可和任何既有權杖（含已撤銷）重複：稽核 actor 是 `mcp:<名稱>`，重名就追不到是哪一支。
