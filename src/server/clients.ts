@@ -184,7 +184,7 @@ export type ContactInput = {
 export async function saveContact(
   input: ContactInput,
   actor: string,
-): Promise<ActionState> {
+): Promise<ActionState & { id?: string }> {
   const id = input.id ?? ''
   const parsed = contactSchema.safeParse({
     clientId: input.clientId,
@@ -218,7 +218,7 @@ export async function saveContact(
     updatedAt: new Date(),
   }
 
-  await db.transaction(async (tx) => {
+  const savedId = await db.transaction(async (tx) => {
     // 主要聯絡人只能有一位
     if (data.isPrimary) {
       await tx
@@ -231,19 +231,69 @@ export async function saveContact(
         .update(contacts)
         .set(values)
         .where(and(eq(contacts.id, id), eq(contacts.clientId, data.clientId)))
-    } else {
-      await tx.insert(contacts).values(values)
+      return id
     }
+    const [row] = await tx.insert(contacts).values(values).returning({ id: contacts.id })
+    return row.id
   })
 
   await logActivity(
     actor,
     id ? 'contact.updated' : 'contact.created',
     'contact',
-    id || null,
+    savedId,
     { clientId: data.clientId, name: data.name },
   )
-  return { ok: true }
+  return { ok: true, id: savedId }
+}
+
+/**
+ * 新增聯絡人（MCP 用）：先確認客戶存在，回傳新聯絡人 id。
+ * 後台表單一定帶著有效的 clientId，所以 saveContact 不檢查；AI 可能給錯 id。
+ */
+export async function createContact(
+  input: Omit<ContactInput, 'id'>,
+  actor: string,
+): Promise<ActionState & { id?: string }> {
+  if (!isUuid(input.clientId)) return fail('NOT_FOUND', '找不到這個客戶')
+  const client = await db.query.clients.findFirst({
+    where: eq(clients.id, input.clientId),
+    columns: { id: true },
+  })
+  if (!client) return fail('NOT_FOUND', '找不到這個客戶')
+  return saveContact({ ...input, id: undefined }, actor)
+}
+
+export type ContactPatch = Partial<Omit<ContactInput, 'id' | 'clientId'>>
+
+/**
+ * 更新聯絡人（patch，MCP 用）：沒傳的欄位維持原值，空字串 = 清空。
+ * 讀現值 → 合併 → 走 saveContact 的同一套驗證；聯絡人不能換客戶。
+ */
+export async function updateContact(
+  id: string,
+  patch: ContactPatch,
+  actor: string,
+): Promise<ActionState & { clientId?: string }> {
+  if (!isUuid(id)) return fail('NOT_FOUND', '找不到這位聯絡人')
+  const current = await db.query.contacts.findFirst({ where: eq(contacts.id, id) })
+  if (!current) return fail('NOT_FOUND', '找不到這位聯絡人')
+
+  const result = await saveContact(
+    {
+      id,
+      clientId: current.clientId,
+      name: patch.name ?? current.name,
+      role: patch.role ?? current.role,
+      email: patch.email ?? current.email ?? '',
+      phone: patch.phone ?? current.phone ?? '',
+      isPrimary: patch.isPrimary ?? current.isPrimary,
+      receiveQuotes: patch.receiveQuotes ?? current.receiveQuotes,
+    },
+    actor,
+  )
+  if (result.error) return result
+  return { ok: true, clientId: current.clientId }
 }
 
 export async function deleteContact(
