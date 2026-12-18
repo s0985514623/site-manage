@@ -1,11 +1,9 @@
-import { asc, eq } from 'drizzle-orm'
-
 import { ManualQuoteForm } from '@/components/manual-quote-form'
 import { Card, PageHeader } from '@/components/ui'
-import { db } from '@/db'
-import { clients, plans, projects, sites } from '@/db/schema'
 import { today } from '@/lib/dates'
 import { getSettings } from '@/lib/settings'
+
+import { loadQuoteFormOptions } from '../_form-options'
 
 export const metadata = { title: '新增報價單' }
 export const dynamic = 'force-dynamic'
@@ -18,24 +16,8 @@ export default async function NewQuotePage({ searchParams }: PageProps<'/quotes/
   const sp = await searchParams
   const pick = (v: string | string[] | undefined) => (typeof v === 'string' ? v : '')
 
-  const [clientRows, siteRows, projectRows, planRows, config] = await Promise.all([
-    db
-      .select({ id: clients.id, name: clients.name, status: clients.status })
-      .from(clients)
-      .orderBy(asc(clients.name)),
-    db
-      .select({ id: sites.id, name: sites.name, clientId: sites.clientId })
-      .from(sites)
-      .orderBy(asc(sites.name)),
-    db
-      .select({ id: projects.id, name: projects.name, clientId: projects.clientId, siteId: projects.siteId })
-      .from(projects)
-      .orderBy(asc(projects.name)),
-    db
-      .select({ id: plans.id, name: plans.name, specNote: plans.specNote, priceAmount: plans.priceAmount })
-      .from(plans)
-      .where(eq(plans.active, true))
-      .orderBy(asc(plans.sortOrder)),
+  const [{ clientRows, siteRows, projectRows, planRows }, config] = await Promise.all([
+    loadQuoteFormOptions(),
     getSettings(),
   ])
 
