@@ -24,6 +24,9 @@ import { SERVICE_TYPE_LABEL } from '@/lib/labels'
 import { AgentTokenGenerator } from '@/components/agent-token'
 import { revokeAgentTokenAction } from '@/server/actions/agent'
 import { agentTokenStatus } from '@/server/agent/token'
+import { ApiTokenGenerator } from '@/components/api-tokens'
+import { revokeApiTokenAction } from '@/server/actions/api-tokens'
+import { SCOPE_LABEL, listApiTokens } from '@/server/api-tokens'
 import { TAX_MODE_LABEL, formatMoney } from '@/lib/money'
 import { calendarStatus } from '@/lib/gcal'
 import { getSettings } from '@/lib/settings'
@@ -55,6 +58,10 @@ import { ScheduledTaskFields } from './scheduled-task-fields'
 
 export const metadata = { title: '設定' }
 export const dynamic = 'force-dynamic'
+
+function formatTime(value: Date): string {
+  return value.toLocaleString('zh-TW', { timeZone: 'Asia/Taipei' })
+}
 
 function StatusDot({ on }: { on: boolean }) {
   return (
@@ -307,7 +314,7 @@ export default async function SettingsPage({
   const gcalDetail =
     typeof params.detail === 'string' ? params.detail : undefined
 
-  const [config, planRows, gcal, stampFiles, tasks, agentToken, providerRows, providerUsage] = await Promise.all([
+  const [config, planRows, gcal, stampFiles, tasks, agentToken, providerRows, providerUsage, apiTokenRows] = await Promise.all([
     getSettings(),
     db.query.plans.findMany({ orderBy: [asc(plans.sortOrder), asc(plans.name)] }),
     calendarStatus(),
@@ -319,6 +326,7 @@ export default async function SettingsPage({
       .select({ name: services.provider, n: sql<number>`count(*)::int` })
       .from(services)
       .groupBy(services.provider),
+    listApiTokens(),
   ])
   const providerCount = new Map(providerUsage.map((r) => [r.name, r.n]))
 
@@ -992,6 +1000,68 @@ export default async function SettingsPage({
             </div>
           )}
         </div>
+      </Card>
+
+      <Card
+        title="MCP／API 權杖"
+        description="讓 AI 助理（Orca / Claude Code）透過 MCP 查詢與修改資料。唯讀只能查詢；讀寫可新增、修改，任何權杖都不能刪除。不會回傳密碼與 EPP Code"
+      >
+        <div className="space-y-4 p-5">
+          <ApiTokenGenerator />
+          <p className="rounded-lg border border-border bg-surface-muted p-4 font-mono text-xs text-muted">
+            claude mcp add --transport http --scope user site-manager {env.APP_URL}/api/mcp \
+            <br />
+            {'  '}--header &quot;Authorization: Bearer &lt;權杖&gt;&quot;
+          </p>
+          <p className="text-xs text-muted">
+            這裡產生的權杖也可以呼叫 GET {env.APP_URL}/api/agent/sites。
+          </p>
+        </div>
+        {apiTokenRows.length === 0 ? (
+          <EmptyState title="還沒有權杖" description="產生後 AI 助理才能連線 /api/mcp" />
+        ) : (
+          <Table>
+            <thead>
+              <tr>
+                <Th>名稱</Th>
+                <Th>權限</Th>
+                <Th>產生時間</Th>
+                <Th>最後使用</Th>
+                <Th>狀態</Th>
+                <Th />
+              </tr>
+            </thead>
+            <tbody>
+              {apiTokenRows.map((t) => (
+                <tr key={t.id}>
+                  <Td className="font-medium">{t.name}</Td>
+                  <Td>{SCOPE_LABEL[t.scope]}</Td>
+                  <Td className="tabular text-muted">{formatTime(t.createdAt)}</Td>
+                  <Td className="tabular text-muted">{t.lastUsedAt ? formatTime(t.lastUsedAt) : '—'}</Td>
+                  <Td>
+                    {t.revokedAt ? (
+                      <Badge>已撤銷</Badge>
+                    ) : (
+                      <Badge tone="safe">有效</Badge>
+                    )}
+                  </Td>
+                  <Td align="right">
+                    {!t.revokedAt && (
+                      <ConfirmForm
+                        action={revokeApiTokenAction}
+                        label="撤銷"
+                        confirmLabel="確定撤銷"
+                        message={`撤銷後「${t.name}」立即無法連線，無法復原。`}
+                      >
+                        <input type="hidden" name="id" value={t.id} />
+                      </ConfirmForm>
+                    )}
+                  </Td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        )}
       </Card>
 
       <Card title="LINE 推播用量">

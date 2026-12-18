@@ -6,6 +6,7 @@ import { credentials, settings, sites } from '@/db/schema'
 import { encrypt } from '@/lib/crypto'
 import type { AgentSite } from '@/server/agent/sites'
 import { generateAgentToken, revokeAgentToken } from '@/server/agent/token'
+import { createApiToken, revokeApiToken } from '@/server/api-tokens'
 
 import { 有客戶, 有服務項目, 有網站 } from '../../support/given'
 
@@ -185,4 +186,20 @@ describe('AI 助理查詢網站清單', () => {
     const response = proxy(new NextRequest('https://site.test/api/agent/sites'))
     expect(response.headers.get('location')).toBeNull()
   })
+  it('以 API 權杖也能查詢網站清單', async () => {
+    const { token } = await createApiToken({ name: 'site-ops', scope: 'read' }, OWNER)
+    const r = await 查詢網站清單(token)
+    expect(r.status).toBe(200)
+    expect(r.sites.map((s) => s.name)).toEqual(['小森咖啡官網', '小森咖啡訂位'])
+    // 稽核看得出是哪支 API 權杖查的
+    const log = await db.query.activityLogs.findFirst({ where: (l, { eq }) => eq(l.action, 'agent.sites_listed') })
+    expect(log?.detail).toMatchObject({ apiToken: 'site-ops' })
+  })
+
+  it('已撤銷的 API 權杖查詢網站清單回應 401', async () => {
+    const { token, id } = await createApiToken({ name: 'site-ops', scope: 'read' }, OWNER)
+    await revokeApiToken(id!, OWNER)
+    expect((await 查詢網站清單(token)).status).toBe(401)
+  })
+
 })

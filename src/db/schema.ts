@@ -704,6 +704,32 @@ export const settings = pgTable('settings', {
 })
 
 /* ------------------------------------------------------------------ */
+/* API 權杖（MCP /api/mcp 用，可多支、分權限、可撤銷）                       */
+/* ------------------------------------------------------------------ */
+
+/** read = 只能用讀取工具；read_write = 讀取 + 寫入工具（v1 沒有刪除工具） */
+export const apiTokenScopeEnum = pgEnum('api_token_scope', ['read', 'read_write'])
+
+/**
+ * 給 AI 助理連 MCP 的權杖。只存 sha256，明文只在產生當下回傳一次。
+ * 撤銷 = 設定 revoked_at（保留紀錄，稽核才查得到是哪支權杖做的）。
+ * 舊的 settings.agent_token_hash（/api/agent/sites）另外保留，見 DECISIONS「MCP」。
+ */
+export const apiTokens = pgTable(
+  'api_tokens',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    name: text('name').notNull(),
+    scope: apiTokenScopeEnum('scope').notNull(),
+    tokenHash: text('token_hash').notNull(),
+    createdAt: createdAt(),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  },
+  (t) => [uniqueIndex('api_tokens_token_hash_key').on(t.tokenHash)],
+)
+
+/* ------------------------------------------------------------------ */
 /* 乙方用印（大章 = 公司章、小章 = 負責人章）                              */
 /* ------------------------------------------------------------------ */
 
@@ -1285,3 +1311,4 @@ export type ScheduledTask = typeof scheduledTasks.$inferSelect
 export type QuoteFile = typeof quoteFiles.$inferSelect
 export type Update = typeof updates.$inferSelect
 export type UpdateImage = typeof updateImages.$inferSelect
+export type ApiToken = typeof apiTokens.$inferSelect

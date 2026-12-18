@@ -1,6 +1,7 @@
 import { logActivity } from '@/lib/activity'
 import { randomToken, safeEqual, sha256 } from '@/lib/crypto'
 import { getSettings, updateSettings } from '@/lib/settings'
+import { API_TOKEN_PREFIX, bearerToken, verifyApiToken } from '@/server/api-tokens'
 
 /**
  * AI 助理 API（/api/agent/*）的權杖。
@@ -33,13 +34,23 @@ export async function agentTokenStatus(): Promise<{ createdAt: Date | null }> {
   return { createdAt: config.agentTokenHash ? config.agentTokenCreatedAt : null }
 }
 
-/** Authorization: Bearer <token>。尚未產生權杖時一律拒絕 */
-export async function authorizeAgent(request: Request): Promise<boolean> {
-  const header = request.headers.get('authorization') ?? ''
-  const provided = /^Bearer\s+(.+)$/i.exec(header)?.[1]?.trim()
-  if (!provided) return false
+/**
+ * Authorization: Bearer <token>。接受兩種權杖：
+ *  - 舊的 AI 助理權杖（settings.agent_token_hash，尚未產生時一律拒絕）
+ *  - 設定頁產生的 API 權杖（api_tokens，唯讀或讀寫皆可）：site-ops skills 改用 MCP 前可以先換權杖
+ * 驗證失敗回 null；成功回傳是哪支 API 權杖（舊權杖為 null）。
+ */
+export async function authorizeAgent(
+  request: Request,
+): Promise<{ apiTokenName: string | null } | null> {
+  const provided = bearerToken(request)
+  if (!provided) return null
+  if (provided.startsWith(API_TOKEN_PREFIX)) {
+    const token = await verifyApiToken(provided)
+    return token ? { apiTokenName: token.name } : null
+  }
   const { agentTokenHash } = await getSettings()
-  if (!agentTokenHash) return false
+  if (!agentTokenHash) return null
   // 比對雜湊：長度固定，也不會以回應時間洩漏權杖內容
-  return safeEqual(sha256(provided), agentTokenHash)
+  return safeEqual(sha256(provided), agentTokenHash) ? { apiTokenName: null } : null
 }

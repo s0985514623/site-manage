@@ -2,7 +2,7 @@
 
 > 給下一次對話（人或 AI）快速接手用。每條決策都寫「決定了什麼」＋「為什麼／怎麼套用」。
 > 細節規格看 `specs/`，實作計畫看 `plans/site-ops-expansion/`，澄清問答原文看 `specs/clarify/2026-11-16-1046.md`。
-> 最後更新：2026-12-01（AI 助理 API、測試站網址）
+> 最後更新：2026-12-18（MCP 地基：api_tokens、/api/mcp、客戶／網站服務層）
 
 ---
 
@@ -84,6 +84,21 @@
 - 每次查詢寫稽核紀錄 `agent.sites_listed`（actor = `agent`）。
 - 不做 AI Gateway（使用者決定）：AI 的操作由本機 Orca 執行，這支 API 只提供清單。要讓 AI 取得密碼是另一個決定，目前**不開放**。
 - 網站新增「測試站網址」（`sites.staging_url`，選填）：多數 A2 共享主機的網站沒有測試站，留空；API 回 `stagingUrl: null`，代表變更只能直接動正式站。
+
+### MCP（2026-12-18 追加，分支 `s0985514623/feat-orca-mcp`，階段 0 地基）
+- 目的：讓 Orca / Claude Code 的 AI 助理透過 MCP 讀寫系統資料。計畫與 owner 的 Q1–Q10 答案見 Orca 計畫檔 `plan-orca-mcp.md`。
+- **端點**：正式站 `POST /api/mcp`（Streamable HTTP、stateless、JSON 回應，SDK `@modelcontextprotocol/sdk` 的 `WebStandardStreamableHTTPServerTransport`）；GET／DELETE 回 405；body 上限 256KB；`proxy.ts` 的 `isPublic()` 放行。
+- **權杖**：新表 `api_tokens`（migration 0013）：可多支、`read`／`read_write`、只存 sha256、明文 `sm_api_*` 只顯示一次、撤銷 = 設 `revoked_at`（保留紀錄）、每次驗證更新 `last_used_at`。設定頁「MCP／API 權杖」卡片產生／撤銷。
+  - 驗證失敗回 401，**不解析 body**。唯讀權杖**不註冊寫入工具**（tools/list 看不到），執行前再檢查一次。
+  - 舊的 AI 助理權杖（`settings.agent_token_hash`）**不能**連 MCP；但 `/api/agent/sites` 也接受 API 權杖（Q10：site-ops skills 可先換權杖，之後改用 MCP；原端點這一輪不刪）。
+- **v1 不提供任何刪除工具**（Q3）：工具名稱 `delete_` 開頭會在註冊時直接丟錯。
+- **稽核**沿用 `activity_logs`（Q4）：讀取工具每次呼叫記 `mcp.read`（`{ tool, count }`，不記內容）；寫入由服務層記，actor = `mcp:<權杖名稱>`。
+- **工具骨架**：`src/server/mcp/`。`registry.ts`（`defineTool`、權限、稽核、錯誤格式）、`server.ts`（instructions 帶今天日期）、`handler.ts`（驗證→建 server）、`tools/index.ts` 彙整 `tools/read.ts`（線 R）、`tools/write-clients-sites.ts`（線 W1）、`tools/write-projects.ts`（線 W2）。各線只改自己的檔案。
+  - 業務失敗：服務層回 `ActionState` 用 `ensureOk()` 轉成 `ToolError` → `isError`「訊息（VIOLATION_TYPE）」；其他例外只回「系統錯誤，請稍後再試」。
+- **客戶／網站服務層**：寫入邏輯從 server action 抽到 `src/server/clients.ts`、`src/server/sites.ts`（patch 語意：沒傳 = 維持原值、空字串 = 清空；網站不能換客戶）。action 只剩 FormData 解析＋revalidate／redirect，行為以 `tests/regression/client-site-actions.test.ts` 鎖住（舊版與新版 action 都通過同一組測試）。
+- 讀取回傳（Q6）：客戶／網站自由備註、聯絡人 email／電話**要回傳**；帳密密文、EPP Code、權杖、檔案本體**永不回傳**（線 R 的 dto.ts 負責）。
+- 報價（Q7）停草稿不寄出；範圍（Q8）含聯絡人、里程碑，不含服務項目／收款／發票／轉維運；新網站專案改完成（Q9）回 `handoverRequired: true` 並提示到後台。
+- 連線：`claude mcp add --transport http --scope user site-manager https://site-manager.ren-codes.com/api/mcp --header "Authorization: Bearer <權杖>"`；Orca bot 沿用 Claude Code 的 MCP。
 
 ### AI 連 Kinsta 網站（2026-12-01 追加）
 - `kinsta-site-ops` skill（`.claude/skills/kinsta-site-ops/`）：SSH + WP-CLI 做列網站、唯讀健檢、自行打包備份、更新、清快取。

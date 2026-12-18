@@ -23,7 +23,8 @@ function isPublic(pathname: string): boolean {
     pathname.startsWith('/api/auth/') || // Auth.js 自己的流程
     pathname.startsWith('/api/cron/') || // 以 CRON_SECRET 驗證
     pathname.startsWith('/api/line/') || // 以 LINE 簽章 + userId 白名單驗證
-    pathname.startsWith('/api/agent/') // 以設定頁產生的權杖驗證
+    pathname.startsWith('/api/agent/') || // 以設定頁產生的權杖驗證
+    pathname === '/api/mcp' // 以設定頁產生的 API 權杖驗證
   )
 }
 
