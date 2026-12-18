@@ -1,5 +1,38 @@
-import type { Quote } from '@/db/schema'
-import type { ActionState } from '@/server/actions/helpers'
+import { and, asc, eq, inArray, isNull, ne } from 'drizzle-orm'
+import { db } from '@/db'
+import {
+  approvals,
+  clients,
+  plans,
+  projects,
+  quoteItems,
+  quotes,
+  services,
+  sites,
+  type Quote,
+  type QuoteItem,
+  type Service,
+} from '@/db/schema'
+import { logActivity } from '@/lib/activity'
+import { formatPeriod } from '@/lib/dates'
+import { SERVICE_TYPE_LABEL } from '@/lib/labels'
+import { computeTotals, fromCents, lineAmountCents, toCents, type TaxMode } from '@/lib/money'
+import { renewalPaymentNote, renewalPeriod } from '@/lib/quote-builder'
+import { getSettings } from '@/lib/settings'
+import { fail, formError, type ActionState } from '@/server/actions/helpers'
+
+import { MAX_RENEWAL_PERIODS } from './renewal'
+import {
+  CURRENCY,
+  CURRENCY_MESSAGE,
+  QUOTE_NO,
+  QUOTE_NO_MESSAGE,
+  TAX_MODES,
+  UUID,
+  isRealDate,
+  isUniqueViolation,
+  quoteItemSchema,
+} from './validation'
 
 /**
  * 編輯還沒寄出的報價單（後台 /quotes/[id]/edit 與 MCP update_quote 共用）。
@@ -173,8 +206,547 @@ export async function updateQuote(
   input: QuoteEditInput,
   actor: string,
 ): Promise<QuoteEditResult> {
-  void quoteId
-  void input
-  void actor
-  throw new Error('updateQuote 尚未實作（T1）')
+  if (!UUID.test(quoteId ?? '')) return fail('NOT_FOUND', '找不到這張報價單')
+
+  const planOf = new Map<string, PlanRow>()
+  if (input.items?.some((i) => !i.itemId?.trim() && i.planId?.trim())) {
+    const rows = await db
+      .select({ id: plans.id, name: plans.name, specNote: plans.specNote, priceAmount: plans.priceAmount })
+      .from(plans)
+    for (const p of rows) planOf.set(p.id, p)
+  }
+  const config = await getSettings()
+
+  let outcome: EditOutcome
+  try {
+    outcome = await db.transaction((tx) => applyEdit(tx, quoteId, input, planOf, config))
+  } catch (error) {
+    if (error instanceof EditFailure) return error.state
+    // 檢查單號之後、寫入之前被別張單搶走
+    if (isUniqueViolation(error)) return fail('QUOTE_NO_TAKEN', '單號剛好被另一張報價單使用，請換一個')
+    throw error
+  }
+
+  if (outcome.audit) {
+    await logActivity(actor, 'quote.updated', 'quote', quoteId, outcome.audit)
+  }
+  return outcome.result
+}
+
+/* ------------------------------------------------------------------ */
+/* 內部                                                                 */
+/* ------------------------------------------------------------------ */
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
+type PlanRow = { id: string; name: string; specNote: string; priceAmount: string | null }
+type EditOutcome = {
+  result: QuoteEditResult
+  audit?: QuoteUpdatedDetail & { changes: Record<string, { from: unknown; to: unknown }> }
+}
+
+/** 交易內的失敗：拋出讓交易回滾，外層轉成 ActionState */
+class EditFailure extends Error {
+  constructor(readonly state: ActionState) {
+    super(state.error)
+  }
+}
+
+function bail(...args: Parameters<typeof fail>): never {
+  throw new EditFailure(fail(...args))
+}
+
+/** 存檔後的一列明細 */
+type PlannedItem = {
+  id?: string
+  serviceId: string | null
+  description: string
+  specNote: string | null
+  periodStart: string | null
+  periodEnd: string | null
+  quantity: string
+  unit: string
+  unitPrice: string
+  amount: string
+  cents: number
+}
+
+const qty = (v: string) => Number(v).toFixed(2)
+const price = (v: string) => fromCents(toCents(v))
+/** 可清空的文字欄位：undefined = 維持原值、空白 = 清空 */
+const textOr = (v: string | undefined, current: string | null) =>
+  v === undefined ? current : v.trim() || null
+
+async function applyEdit(
+  tx: Tx,
+  quoteId: string,
+  input: QuoteEditInput,
+  planOf: Map<string, PlanRow>,
+  config: Awaited<ReturnType<typeof getSettings>>,
+): Promise<EditOutcome> {
+  /* ---------- 鎖住報價單，檢查狀態與版本 ---------- */
+  // FOR UPDATE：與寄出（條件式 UPDATE）、另一個編輯互相排隊，寄出的一定是存檔後的內容
+  const [quote] = await tx.select().from(quotes).where(eq(quotes.id, quoteId)).for('update')
+  if (!quote) bail('NOT_FOUND', '找不到這張報價單')
+
+  const existing = await tx
+    .select()
+    .from(quoteItems)
+    .where(eq(quoteItems.quoteId, quoteId))
+    .orderBy(asc(quoteItems.sortOrder), asc(quoteItems.id))
+
+  const mode = quoteEditMode({ source: quote.source, hasServiceItems: existing.some((i) => i.serviceId) })
+  if (!mode) bail('INVALID_QUOTE_STATUS', '上傳的 PDF 報價單不能編輯，打錯請刪除後重新上傳')
+  if (!isQuoteEditable(quote)) {
+    bail('INVALID_QUOTE_STATUS', '只有草稿或等你確認的報價單可以編輯；已寄出的請取消後重開')
+  }
+  if (input.expectedUpdatedAt !== undefined && input.expectedUpdatedAt !== quoteVersion(quote.updatedAt)) {
+    bail('QUOTE_MODIFIED', '這張報價單剛被改過，請重新整理後再編輯')
+  }
+
+  /* ---------- 表頭格式 ---------- */
+  const quoteNoIn = input.quoteNo?.trim() || undefined
+  if (quoteNoIn && !QUOTE_NO.test(quoteNoIn)) bail('INVALID_ARGUMENT', QUOTE_NO_MESSAGE)
+
+  const issueIn = input.issueDate?.trim()
+  if (issueIn && !isRealDate(issueIn)) bail('INVALID_ARGUMENT', '開立日期格式不正確')
+  const validIn = input.validUntil?.trim()
+  if (validIn && !isRealDate(validIn)) bail('INVALID_ARGUMENT', '有效期限格式不正確')
+  const issueDate = issueIn || quote.issueDate
+  const validUntil = validIn || quote.validUntil
+  // 只改其中一個時也要和另一個的現值比
+  if (validUntil < issueDate) bail('INVALID_DATE_RANGE', '有效期限不可早於開立日期')
+
+  const taxModeIn = input.taxMode?.trim()
+  if (taxModeIn && !TAX_MODES.includes(taxModeIn)) bail('INVALID_ARGUMENT', '稅別不正確')
+  const taxMode = (taxModeIn || quote.taxMode) as TaxMode
+
+  const currencyIn = input.currency?.trim().toUpperCase()
+  if (currencyIn && !CURRENCY.test(currencyIn)) bail('INVALID_ARGUMENT', CURRENCY_MESSAGE)
+  const currency = currencyIn || quote.currency
+
+  /* ---------- 客戶、網站、專案 ---------- */
+  let clientId = quote.clientId
+  let siteId = quote.siteId
+  let projectId = quote.projectId
+
+  if (mode === 'renewal') {
+    const locked: string[] = []
+    if (input.clientId?.trim() && input.clientId.trim() !== quote.clientId) locked.push('客戶')
+    if (input.siteId !== undefined && (input.siteId.trim() || null) !== quote.siteId) locked.push('網站')
+    if (input.projectId !== undefined && (input.projectId.trim() || null) !== quote.projectId) locked.push('專案')
+    if (currency !== quote.currency) locked.push('幣別')
+    if (locked.length > 0) {
+      bail('INVALID_ARGUMENT', `續約報價單不能改${locked.join('、')}（續約項目綁定網站與售價幣別）`)
+    }
+  } else {
+    const resolved = await resolveOwnership(tx, quote, input)
+    clientId = resolved.clientId
+    siteId = resolved.siteId
+    projectId = resolved.projectId
+  }
+
+  let title = quote.projectName
+  if (input.title !== undefined) {
+    title = input.title.trim() || (await defaultTitle(tx, projectId, siteId))
+    if (!title) bail('INVALID_ARGUMENT', '只掛客戶的報價單請填寫標題')
+  }
+
+  const quoteNo = quoteNoIn ?? quote.quoteNo
+  if (quoteNo !== quote.quoteNo) {
+    const taken = await tx.query.quotes.findFirst({
+      where: and(eq(quotes.quoteNo, quoteNo), ne(quotes.id, quote.id)),
+      columns: { id: true },
+    })
+    if (taken) bail('QUOTE_NO_TAKEN', `單號 ${quoteNo} 已經有報價單使用`)
+  }
+
+  /* ---------- 明細 ---------- */
+  const serviceIds = existing.flatMap((i) => (i.serviceId ? [i.serviceId] : []))
+  const serviceOf = new Map<string, Service>(
+    serviceIds.length
+      ? (await tx.select().from(services).where(inArray(services.id, serviceIds))).map((s) => [s.id, s])
+      : [],
+  )
+
+  let planned: PlannedItem[]
+  let removed: QuoteItem[] = []
+  let itemsAdded = 0
+  let itemsChanged = 0
+  let reordered = false
+
+  if (input.items === undefined) {
+    planned = existing.map((i) => ({ ...i, cents: toCents(i.amount) }))
+  } else {
+    planned = planItems(input.items, existing, serviceOf, planOf)
+    const keptIds = planned.flatMap((p) => (p.id ? [p.id] : []))
+    const kept = new Set(keptIds)
+    removed = existing.filter((i) => !kept.has(i.id))
+    itemsAdded = planned.filter((p) => !p.id).length
+
+    const before = new Map(existing.map((i) => [i.id, i]))
+    itemsChanged = planned.filter((p) => {
+      const prev = p.id ? before.get(p.id) : undefined
+      return (
+        prev !== undefined &&
+        (prev.description !== p.description ||
+          (prev.specNote ?? null) !== p.specNote ||
+          qty(prev.quantity) !== p.quantity ||
+          prev.unit !== p.unit ||
+          price(prev.unitPrice) !== p.unitPrice ||
+          price(prev.amount) !== p.amount ||
+          prev.periodEnd !== p.periodEnd)
+      )
+    }).length
+    // 只調整順序也算變更（保留列的相對順序和原本不同）
+    const originalOrder = existing.filter((i) => kept.has(i.id)).map((i) => i.id)
+    reordered = originalOrder.some((id, index) => id !== keptIds[index])
+
+    if (mode === 'renewal' && !planned.some((p) => p.serviceId)) {
+      bail('INVALID_ARGUMENT', '續約報價單至少要保留一個續約項目；整張不要的話請刪除報價單')
+    }
+  }
+  const itemsTouched = itemsAdded > 0 || removed.length > 0 || itemsChanged > 0 || reordered
+
+  const totals = computeTotals(
+    planned.map((p) => p.cents),
+    taxMode,
+    quote.taxRate,
+  )
+
+  /* ---------- 錨點與匯款期限 ---------- */
+  let paymentNote = textOr(input.paymentNote, quote.paymentNote)
+  let anchorServiceId = quote.anchorServiceId
+  let anchorDate = quote.anchorDate
+  if (mode === 'renewal' && anchorServiceId && removed.some((r) => r.serviceId === anchorServiceId)) {
+    const earliest = planned
+      .flatMap((p) => (p.serviceId && serviceOf.has(p.serviceId) ? [serviceOf.get(p.serviceId)!] : []))
+      .sort((a, b) => a.expiresAt.localeCompare(b.expiresAt))[0]
+    if (earliest) {
+      anchorServiceId = earliest.id
+      anchorDate = earliest.expiresAt
+    }
+  }
+  // 匯款期限還是系統依舊錨點產生的原文才跟著改；管理者改過的保留
+  if (anchorDate && quote.anchorDate && anchorDate !== quote.anchorDate) {
+    if (paymentNote === renewalPaymentNote(config, quote.anchorDate)) {
+      paymentNote = renewalPaymentNote(config, anchorDate)
+    }
+  }
+
+  /* ---------- 比對變更 ---------- */
+  const next: Record<Exclude<QuoteEditField, 'items'>, string | null> = {
+    title,
+    clientId,
+    siteId,
+    projectId,
+    quoteNo,
+    issueDate,
+    validUntil,
+    currency,
+    taxMode,
+    deliveryMethod: textOr(input.deliveryMethod, quote.deliveryMethod),
+    paymentNote,
+    note: textOr(input.note, quote.note),
+    terms: textOr(input.terms, quote.terms),
+  }
+  const prev: typeof next = {
+    title: quote.projectName,
+    clientId: quote.clientId,
+    siteId: quote.siteId,
+    projectId: quote.projectId,
+    quoteNo: quote.quoteNo,
+    issueDate: quote.issueDate,
+    validUntil: quote.validUntil,
+    currency: quote.currency,
+    taxMode: quote.taxMode,
+    deliveryMethod: quote.deliveryMethod,
+    paymentNote: quote.paymentNote,
+    note: quote.note,
+    terms: quote.terms,
+  }
+  const headerFields = (Object.keys(next) as (keyof typeof next)[]).filter((k) => next[k] !== prev[k])
+  const fields: QuoteEditField[] = itemsTouched ? [...headerFields, 'items'] : headerFields
+
+  const base: QuoteEditResult = {
+    ok: true,
+    quoteId: quote.id,
+    quoteNo: quote.quoteNo,
+    status: quote.status,
+    total: quote.total,
+    currency: quote.currency,
+    updatedAt: quoteVersion(quote.updatedAt),
+    changed: false,
+    revertedToDraft: false,
+    releasedServices: [],
+    siteId: quote.siteId,
+    projectId: quote.projectId,
+    clientId: quote.clientId,
+  }
+  if (fields.length === 0) return { result: base }
+
+  /* ---------- 寫入 ---------- */
+  // 版本一定要往前走：同一毫秒內連續編輯（或測試凍結時鐘）時舊版本才會失效
+  const now = new Date()
+  const updatedAt = now.getTime() > quote.updatedAt.getTime() ? now : new Date(quote.updatedAt.getTime() + 1)
+  const revertedToDraft = quote.status === 'pending_approval'
+
+  await tx
+    .update(quotes)
+    .set({
+      projectName: title,
+      clientId,
+      siteId,
+      projectId,
+      quoteNo,
+      issueDate,
+      validUntil,
+      currency,
+      taxMode,
+      deliveryMethod: next.deliveryMethod,
+      paymentNote,
+      note: next.note,
+      terms: next.terms,
+      anchorServiceId,
+      anchorDate,
+      subtotal: totals.subtotal,
+      taxAmount: totals.taxAmount,
+      total: totals.total,
+      updatedAt,
+      ...(revertedToDraft ? { status: 'draft' as const, linePushedAt: null } : {}),
+    })
+    .where(eq(quotes.id, quote.id))
+
+  if (input.items !== undefined) {
+    if (removed.length > 0) {
+      await tx.delete(quoteItems).where(inArray(quoteItems.id, removed.map((r) => r.id)))
+    }
+    for (const [sortOrder, p] of planned.entries()) {
+      const values = {
+        description: p.description,
+        specNote: p.specNote,
+        periodStart: p.periodStart,
+        periodEnd: p.periodEnd,
+        quantity: p.quantity,
+        unit: p.unit,
+        unitPrice: p.unitPrice,
+        amount: p.amount,
+        sortOrder,
+      }
+      if (p.id) await tx.update(quoteItems).set(values).where(eq(quoteItems.id, p.id))
+      else await tx.insert(quoteItems).values({ ...values, quoteId: quote.id, serviceId: null })
+    }
+  }
+
+  // 移除的續約明細：服務放回待處理（與刪除報價單同語意，Q3）
+  const removedServiceIds = removed.flatMap((r) => (r.serviceId ? [r.serviceId] : []))
+  const released = removedServiceIds.length
+    ? await tx
+        .update(services)
+        .set({ currentQuoteId: null, renewalState: 'upcoming', updatedAt: new Date() })
+        .where(and(inArray(services.id, removedServiceIds), eq(services.currentQuoteId, quote.id)))
+        .returning({ identifier: services.identifier })
+    : []
+
+  // 等你確認 → 退回草稿：LINE 上的確認按鈕作廢（之後按會回「已處理過」），服務退回 drafted
+  if (revertedToDraft) {
+    await tx
+      .update(approvals)
+      .set({ usedAt: new Date(), action: 'reject' })
+      .where(and(eq(approvals.quoteId, quote.id), isNull(approvals.usedAt)))
+    await tx
+      .update(services)
+      .set({ renewalState: 'drafted', updatedAt: new Date() })
+      .where(and(eq(services.currentQuoteId, quote.id), eq(services.renewalState, 'pending_approval')))
+  }
+
+  const releasedServices = released.map((r) => r.identifier)
+  const changes: Record<string, { from: unknown; to: unknown }> = {}
+  for (const k of headerFields) changes[k] = { from: prev[k], to: next[k] }
+
+  return {
+    result: {
+      ...base,
+      quoteNo,
+      status: revertedToDraft ? 'draft' : quote.status,
+      total: totals.total,
+      currency,
+      updatedAt: quoteVersion(updatedAt),
+      changed: true,
+      revertedToDraft,
+      releasedServices,
+      siteId,
+      projectId,
+      clientId,
+    },
+    audit: {
+      quoteNo,
+      fields,
+      totalBefore: quote.total,
+      total: totals.total,
+      itemsAdded,
+      itemsRemoved: removed.length,
+      itemsChanged,
+      released: releasedServices,
+      revertedToDraft,
+      // 只留後台查（不在 MCP 白名單）
+      changes,
+    },
+  }
+}
+
+/** 一般報價單的客戶／網站／專案（規則與 createGeneratedQuote 相同；可換客戶，Q9） */
+async function resolveOwnership(
+  tx: Tx,
+  quote: Quote,
+  input: QuoteEditInput,
+): Promise<{ clientId: string; siteId: string | null; projectId: string | null }> {
+  const clientId = input.clientId?.trim() || quote.clientId
+  if (clientId !== quote.clientId) {
+    const client = UUID.test(clientId)
+      ? await tx.query.clients.findFirst({ where: eq(clients.id, clientId), columns: { id: true } })
+      : undefined
+    if (!client) bail('NOT_FOUND', '找不到這個客戶')
+  }
+
+  const projectId = input.projectId === undefined ? quote.projectId : input.projectId.trim() || null
+  let project: { id: string; clientId: string; siteId: string | null } | undefined
+  if (projectId) {
+    project = UUID.test(projectId)
+      ? await tx.query.projects.findFirst({
+          where: eq(projects.id, projectId),
+          columns: { id: true, clientId: true, siteId: true },
+        })
+      : undefined
+    if (!project) bail('NOT_FOUND', '找不到這個專案')
+    if (project.clientId !== clientId) bail('SITE_CLIENT_MISMATCH', '這個專案不屬於所選的客戶')
+  }
+
+  const siteExplicit = input.siteId !== undefined
+  // 沒指定網站、專案又綁了網站：網站直接跟著專案（不檢查原本的網站）
+  if (project?.siteId && !siteExplicit) {
+    return { clientId, siteId: project.siteId, projectId }
+  }
+
+  const siteIn = siteExplicit ? input.siteId!.trim() || null : quote.siteId
+  if (siteIn) {
+    const site = UUID.test(siteIn)
+      ? await tx.query.sites.findFirst({
+          where: eq(sites.id, siteIn),
+          columns: { id: true, clientId: true },
+        })
+      : undefined
+    if (!site) bail('NOT_FOUND', '找不到這個網站')
+    if (site.clientId !== clientId) bail('SITE_CLIENT_MISMATCH', '這個網站不屬於所選的客戶')
+    if (project?.siteId && project.siteId !== site.id) {
+      bail('INVALID_ARGUMENT', '所選網站與專案綁定的網站不同')
+    }
+  }
+  // 掛專案時網站跟著專案走；專案沒綁網站才用所選的網站
+  return { clientId, siteId: project?.siteId ?? siteIn, projectId }
+}
+
+/** 標題清空時的預設：專案名稱 → 網站名稱；只掛客戶回空字串 */
+async function defaultTitle(tx: Tx, projectId: string | null, siteId: string | null): Promise<string> {
+  if (projectId) {
+    const p = await tx.query.projects.findFirst({ where: eq(projects.id, projectId), columns: { name: true } })
+    if (p) return p.name
+  }
+  if (siteId) {
+    const s = await tx.query.sites.findFirst({ where: eq(sites.id, siteId), columns: { name: true } })
+    if (s) return s.name
+  }
+  return ''
+}
+
+/** 把送來的整份明細轉成存檔用的列（驗證、方案帶入、續約期數與期間重算） */
+function planItems(
+  rows: QuoteEditItemInput[],
+  existing: QuoteItem[],
+  serviceOf: Map<string, Service>,
+  planOf: Map<string, PlanRow>,
+): PlannedItem[] {
+  if (rows.length === 0) bail('INVALID_ARGUMENT', '請至少填一個報價項目')
+
+  const existingById = new Map(existing.map((i) => [i.id, i]))
+  const seen = new Set<string>()
+  for (const row of rows) {
+    const id = row.itemId?.trim()
+    if (!id) continue
+    if (!UUID.test(id) || !existingById.has(id)) bail('NOT_FOUND', '找不到這列報價明細（不屬於這張報價單）')
+    if (seen.has(id)) bail('INVALID_ARGUMENT', '同一列明細不能出現兩次')
+    seen.add(id)
+  }
+
+  return rows.map((row) => {
+    const prev = row.itemId?.trim() ? existingById.get(row.itemId.trim()) : undefined
+
+    let plan: PlanRow | undefined
+    const planId = row.planId?.trim()
+    if (!prev && planId) {
+      plan = planOf.get(planId)
+      if (!plan) bail('NOT_FOUND', '找不到這個方案範本')
+    }
+
+    // 方案範本只補空白欄位（同建立）；既有列沒傳規格說明 = 維持原值
+    const filled = {
+      description: row.description?.trim() ? row.description : (plan?.name ?? ''),
+      specNote: prev
+        ? row.specNote === undefined
+          ? (prev.specNote ?? undefined)
+          : row.specNote
+        : row.specNote?.trim()
+          ? row.specNote
+          : (plan?.specNote ?? undefined),
+      unitPrice: row.unitPrice?.trim() ? row.unitPrice : (plan?.priceAmount ?? ''),
+      quantity: row.quantity?.trim() ? row.quantity : prev ? prev.quantity : '1',
+      unit: row.unit?.trim() || prev?.unit || undefined,
+    }
+    const parsed = quoteItemSchema.safeParse(filled)
+    if (!parsed.success) throw new EditFailure(formError(parsed.error))
+    const data = parsed.data
+
+    let specNote = data.specNote || null
+    let periodStart = prev?.periodStart ?? null
+    let periodEnd = prev?.periodEnd ?? null
+
+    const service = prev?.serviceId ? serviceOf.get(prev.serviceId) : undefined
+    if (prev?.serviceId) {
+      const periods = Number(data.quantity)
+      if (!Number.isInteger(periods) || periods < 1 || periods > MAX_RENEWAL_PERIODS) {
+        bail('INVALID_ARGUMENT', `續約期數要是 1～${MAX_RENEWAL_PERIODS} 的整數`)
+      }
+      if (data.unit !== prev.unit) bail('INVALID_ARGUMENT', '續約項目的單位跟著計費週期，不能修改')
+    }
+    if (prev?.serviceId && service) {
+      const periods = Number(data.quantity)
+      const computed = renewalPeriod(service, periods)
+      // 起日不變（排程用 service_id + period_start 判斷同一期是否取消過）；期數有變才重算迄日
+      periodStart = prev.periodStart ?? computed.periodStart
+      periodEnd = periods === Number(prev.quantity) && prev.periodEnd ? prev.periodEnd : computed.periodEnd
+      // 「使用期間為 …」那行由系統重寫
+      const label = `${SERVICE_TYPE_LABEL[service.type]}使用期間為`
+      const line = `${label} ${formatPeriod(periodStart, periodEnd)}`
+      const rest = (specNote ?? '')
+        .split('\n')
+        .filter((l) => !l.trim().startsWith(label))
+        .join('\n')
+        .trim()
+      specNote = rest ? `${rest}\n${line}` : line
+    }
+
+    const cents = lineAmountCents(data.unitPrice, data.quantity)
+    return {
+      id: prev?.id,
+      serviceId: prev?.serviceId ?? null,
+      description: data.description,
+      specNote,
+      periodStart,
+      periodEnd,
+      quantity: qty(data.quantity),
+      unit: data.unit,
+      unitPrice: price(data.unitPrice),
+      amount: fromCents(cents),
+      cents,
+    }
+  })
 }
