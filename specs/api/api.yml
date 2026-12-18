@@ -547,7 +547,33 @@ paths:
             hosting: [{ name, provider, account }], logins: [{ label, url, username }],
             monitor: { enabled, up, consecutiveFailures } }] }。不含任何密碼
         '401':
-          description: 未帶權杖、權杖錯誤、或尚未產生權杖
+          description: 未帶權杖、權杖錯誤、或尚未產生權杖（也接受未撤銷的 API 權杖 sm_api_*）
+
+  /api/mcp:
+    post:
+      tags: [mcp]
+      operationId: mcp
+      summary: MCP 端點（Streamable HTTP、stateless、JSON 回應）
+      x-implementation: route
+      x-feature: features/mcp/MCP權杖與驗證.feature
+      description: >-
+        Authorization: Bearer <API 權杖>（api_tokens，read 或 read_write）。
+        body 為 JSON-RPC（initialize、tools/list、tools/call）。唯讀權杖的 tools/list 不含寫入工具。
+        Accept 需含 application/json 與 text/event-stream。body 上限 256KB。
+      responses:
+        '200':
+          description: JSON-RPC 回應
+        '401':
+          description: 未帶權杖、權杖錯誤或已撤銷（不解析 body）
+        '413':
+          description: body 超過 256KB
+    get:
+      tags: [mcp]
+      operationId: mcpGet
+      summary: 不支援（stateless 不開 SSE）
+      responses:
+        '405':
+          description: Allow: POST
 
 components:
   securitySchemes:

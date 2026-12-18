@@ -97,3 +97,15 @@ Feature: AI 助理查詢網站清單
     Example: 資料庫不保存權杖明文
       When 管理者產生 AI 助理權杖
       Then 系統設定中不應出現權杖明文
+
+  Rule: 前置（狀態）- 設定頁產生的 API 權杖（MCP 用）也能查詢，方便改用 MCP 前先換權杖
+
+    Example: 以 API 權杖也能查詢網站清單
+      Given 管理者已產生 API 權杖 "site-ops"（read）
+      When AI 助理以該 API 權杖查詢網站清單
+      Then 回應的 HTTP 狀態碼應為 200
+
+    Example: 已撤銷的 API 權杖查詢網站清單回應 401
+      Given 管理者已產生 API 權杖 "site-ops"（read）
+      When 管理者撤銷 API 權杖 "site-ops"
+      Then 以該 API 權杖查詢網站清單的 HTTP 狀態碼應為 401

@@ -258,6 +258,22 @@ Table settings {
   Note: '單列設定表（其餘欄位不變，略）'
 }
 
+Enum api_token_scope {
+  read
+  read_write
+}
+
+Table api_tokens {
+  id            uuid            [pk]
+  name          text            [not null, note: '設定頁顯示用，稽核 actor = mcp:<name>']
+  scope         api_token_scope [not null]
+  token_hash    text            [not null, unique, note: 'sha256(明文)；明文 sm_api_* 只在產生時顯示一次']
+  created_at    timestamptz     [not null]
+  last_used_at  timestamptz     [note: '每次驗證成功更新']
+  revoked_at    timestamptz     [note: '撤銷 = 設值，紀錄保留']
+  Note: '[NEW 0013] MCP／API 權杖，可多支、可撤銷'
+}
+
 Table notifications {
   id          uuid           [pk]
   kind        notify_kind    [not null, default: 'expiry', note: '[NEW]']
