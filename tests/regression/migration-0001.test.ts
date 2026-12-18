@@ -18,11 +18,24 @@ const base = testDatabaseUrl()
 const dbName = `${new URL(base).pathname.slice(1).replace(/_test$/, '')}_migration_test`
 const url = base.replace(/\/[^/?]+(\?|$)/, `/${dbName}$1`)
 
+/**
+ * 資料庫只在不存在時建立，之後每次清空 schema（同 global-setup）。
+ * 不用 DROP DATABASE：它會觸發 checkpoint，跑在整套測試之後（大量寫入）可以卡上數十秒。
+ */
 async function freshDatabase() {
   const admin = postgres(base.replace(/\/[^/?]+(\?|$)/, '/postgres$1'), { max: 1, onnotice: () => {} })
-  await admin.unsafe(`DROP DATABASE IF EXISTS "${dbName}" WITH (FORCE)`)
-  await admin.unsafe(`CREATE DATABASE "${dbName}"`)
-  await admin.end()
+  try {
+    const [row] = await admin`SELECT 1 AS ok FROM pg_database WHERE datname = ${dbName}`
+    if (!row) await admin.unsafe(`CREATE DATABASE "${dbName}"`)
+  } finally {
+    await admin.end()
+  }
+  const sql = postgres(url, { max: 1, onnotice: () => {} })
+  try {
+    await sql.unsafe('DROP SCHEMA IF EXISTS public CASCADE; DROP SCHEMA IF EXISTS drizzle CASCADE; CREATE SCHEMA public;')
+  } finally {
+    await sql.end()
+  }
 }
 
 /** 只保留前 n 支 migration 的暫存資料夾 */
@@ -39,10 +52,7 @@ function migrationsUpTo(n: number): string {
 const tmpDirs: string[] = []
 afterAll(() => tmpDirs.forEach((d) => rmSync(d, { recursive: true, force: true })))
 
-/**
- * 逾時放寬到 60 秒：DROP DATABASE 會先把整個 cluster 的髒頁刷到磁碟。
- * 跑在整套測試之後（大量寫入），Docker Desktop 上光這一步就量到 11 秒以上，加上兩輪 migration 會超過預設 20 秒。
- */
+/** 兩輪 migration（0000 → 最新）在 Docker Desktop 上偶爾較慢，留寬一點 */
 const SLOW_DB_TIMEOUT = 60_000
 
 describe('migration 0001', () => {
