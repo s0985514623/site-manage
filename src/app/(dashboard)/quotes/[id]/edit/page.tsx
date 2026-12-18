@@ -73,6 +73,7 @@ export default async function EditQuotePage({ params }: PageProps<'/quotes/[id]/
       currency: quote.currency,
       deliveryMethod: quote.deliveryMethod ?? '',
       paymentNote: quote.paymentNote ?? '',
+      paymentSchedule: quote.paymentSchedule ?? null,
       note: quote.note ?? '',
     },
     items: quote.items.map((item) => ({

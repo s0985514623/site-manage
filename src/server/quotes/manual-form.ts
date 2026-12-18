@@ -1,6 +1,24 @@
 import type { QuoteEditInput, QuoteEditItemInput } from './edit'
-import { normalizeNewlines } from './validation'
+import { normalizeNewlines, type PaymentScheduleInput } from './validation'
 import type { ManualQuoteInput, ManualQuoteItemInput } from './manual'
+
+/**
+ * 付款方式欄位（建立與編輯共用）：
+ * - `paymentMode`：'single' = 一次付清、'installments' = 分期
+ * - 分期時每期一組 `installmentLabel`、`installmentPercent`，依序對齊；名稱與百分比都空白的列略過
+ *
+ * 表單沒有 paymentMode 欄位 → undefined（編輯時 = 維持原值、建立時 = 一次付清）。
+ */
+export function parsePaymentScheduleForm(formData: FormData): PaymentScheduleInput | undefined {
+  if (!formData.has('paymentMode')) return undefined
+  if (formData.get('paymentMode') !== 'installments') return null
+  const column = (key: string) => formData.getAll(key).map((v) => (typeof v === 'string' ? v : ''))
+  const labels = column('installmentLabel')
+  const percents = column('installmentPercent')
+  return labels
+    .map((label, i) => ({ label, percent: percents[i] ?? '' }))
+    .filter((r) => r.label.trim() || r.percent.trim())
+}
 
 /**
  * 把「新增報價單」表單的 FormData 轉成 createManualQuote 的輸入。
@@ -40,6 +58,8 @@ export function parseManualQuoteForm(formData: FormData): ManualQuoteInput {
     projectId: read('projectId'),
     title: read('title'),
     deliveryMethod: read('deliveryMethod'),
+    paymentNote: read('paymentNote'),
+    paymentSchedule: parsePaymentScheduleForm(formData),
     quoteNo: read('quoteNo'),
     issueDate: read('issueDate'),
     validUntil: read('validUntil'),
@@ -103,6 +123,7 @@ export function parseQuoteEditForm(formData: FormData): QuoteEditInput {
     taxMode: optional('taxMode'),
     deliveryMethod: optional('deliveryMethod'),
     paymentNote: optional('paymentNote'),
+    paymentSchedule: parsePaymentScheduleForm(formData),
     note: optional('note'),
     terms: optional('terms'),
     items,

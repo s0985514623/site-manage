@@ -93,6 +93,16 @@
 - **已知問題（未修）**：條款清空後 PDF 仍印設定頁的條款——`quote.terms` 空字串存成 `null`，而 PDF 是 `quote.terms ?? settings.quoteTerms`。手動建立也一樣，之後另案處理。先把表單提示改成符合實際行為（建立：「清空也會印設定頁的條款」；編輯：「留空 = 印設定頁的報價條款」），編輯頁條款欄不再預填設定頁條款，避免存一次就把設定頁條款快照進報價單（Code Review L2）。
 - **Code Review 低優先未做**：L3 一般單換專案時標題維持舊專案名稱（存的是 `project_name`），需要時手動改標題；L4 續約單清空標題回到網站名稱，不是排程原本的「<網站>續約」。L5（編輯頁明細排序加 `id` 次序）已修。
 
+### 報價單付款方式（2026-12-18 追加，分支 `s0985514623/feat-payment-terms`）
+- 起因：艾連盟草稿 261218、261218-2 的條款寫「頭款 50%、尾款 50%」，PDF 付款方式卻印「一次付清」——原本是寫死在 `QuoteDocument.tsx`，`paymentNote`（匯款期限）、`deliveryMethod`（交付方式）、設定頁都控制不了。
+- 新欄位 `quotes.payment_schedule jsonb`（migration 0014，只加可空欄位、不回填）：`null` = 一次付清（既有單據顯示不變），`[{label, percent}]` = 分期。規則與金額計算在 `src/lib/payment-schedule.ts`（前後端共用），驗證 `checkPaymentSchedule`（`src/server/quotes/validation.ts`，建立與編輯共用）：2～6 期、名稱必填（最多 20 字）、百分比 1～99 整數、合計 100。規格 `specs/features/quote/報價單付款方式.feature`。
+- **owner 決定**（全部照建議）：
+  - Q1 分期印「名稱 百分比%　金額」，金額 = 總額 × 百分比四捨五入到整數，**最後一期吃尾差**（加總一定等於總額）。PDF 標籤欄太窄，期別名稱放在值裡、標籤一律「付款」。
+  - Q2 **不做分期收款追蹤**。Q3 不做設定頁預設範本，表單選「分期」時預填頭款 50／尾款 50。Q4 只能改還沒寄出的單（同編輯草稿規則）。
+- **限制（owner 知情）**：登記收款仍是整張一次（`paid_on`／`paid_amount`）。**登記第一期收款即視為整張已收**：狀態變已同意、未收款提醒（`runPaymentFollowup` 只看 `paid_on IS NULL`）就停了，尾款不會再提醒，要自己記得追。需要逐期收款與提醒時另開功能（要改收款資料結構，估 1–2 天）。
+- 入口：後台新增報價單與編輯草稿共用表單的「付款方式」區（一次付清／分期，可增刪期別、即時顯示合計與每期金額）；新增報價單也多了「匯款期限」欄。MCP `create_quote` 加 `paymentSchedule`、`paymentNote`；`update_quote` 加 `paymentSchedule`（省略不動、`null` 改回一次付清）；`get_quote` 回傳 `paymentSchedule`。編輯時改付款方式記在稽核 `quote.updated` 的 `fields`（`paymentSchedule`）。
+- 比對變更時逐欄取值（jsonb 會重排物件鍵），表單原樣存檔不算變更、不會把等你確認的單退回草稿。
+
 ### 報價單狀態篩選（2026-11-26 追加）
 - 報價單列表上方有狀態篩選（全部＋7 種狀態，各帶張數），用 `?status=` 網址參數，跟專案列表同一種做法。
 - 「已完成」（2026-11-30 追加）：已同意＋已收款＋已開發票 = 已完成。**不存成狀態欄位**，由 `displayQuoteStatus`（`src/lib/quote-display.ts`）推導，清除發票紀錄就自動回到「已同意」。列表、報價單頁、專案頁、網站頁的狀態標籤都用它。

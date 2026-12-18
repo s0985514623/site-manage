@@ -30,9 +30,11 @@ import {
   TAX_MODES,
   UUID,
   isRealDate,
+  checkPaymentSchedule,
   isUniqueViolation,
   normalizeNewlines,
   quoteItemSchema,
+  type PaymentScheduleInput,
 } from './validation'
 
 /**
@@ -64,6 +66,7 @@ import {
  * - 表頭：undefined = 維持原值。可清空的欄位（siteId、projectId、deliveryMethod、paymentNote、note、terms）空字串 = 清空；
  *   title 空字串 = 回到預設（專案名稱／網站名稱），只掛客戶時 → INVALID_ARGUMENT；
  *   quoteNo、issueDate、validUntil、currency、taxMode、clientId 空字串視同 undefined（維持原值）。
+ * - paymentSchedule：undefined = 維持原值、null = 一次付清、陣列 = 分期（規則見 checkPaymentSchedule）。
  * - 改開立日不自動重編單號（Q10）；送出和自己相同的單號不算重複。
  * - items：undefined = 明細不動；有值 = 整份新清單，陣列順序即 sort_order。
  *   既有的列帶 itemId；新列不帶。itemId 不屬於這張單 → NOT_FOUND；同一個 itemId 出現兩次 → INVALID_ARGUMENT。
@@ -124,6 +127,8 @@ export type QuoteEditInput = {
   taxMode?: string
   deliveryMethod?: string
   paymentNote?: string
+  /** 付款方式：undefined = 維持原值、null = 一次付清、陣列 = 分期 */
+  paymentSchedule?: PaymentScheduleInput
   note?: string
   terms?: string
 
@@ -294,6 +299,9 @@ type PlannedItem = {
 
 const qty = (v: string) => Number(v).toFixed(2)
 const price = (v: string) => fromCents(toCents(v))
+/** 付款方式比對用的字串（jsonb 會重排物件鍵的順序，所以逐欄取值，不直接 stringify） */
+const scheduleKey = (v: { label: string; percent: number }[] | null) =>
+  v === null ? 'single' : JSON.stringify(v.map((i) => [i.label, i.percent]))
 /** 可清空的文字欄位：undefined = 維持原值、空白 = 清空 */
 const textOr = (v: string | undefined, current: string | null) =>
   v === undefined ? current : v.trim() || null
@@ -346,6 +354,14 @@ async function applyEdit(
   const currencyIn = input.currency?.trim().toUpperCase()
   if (currencyIn && !CURRENCY.test(currencyIn)) bail('INVALID_ARGUMENT', CURRENCY_MESSAGE)
   const currency = currencyIn || quote.currency
+
+  let paymentSchedule = quote.paymentSchedule ?? null
+  if (input.paymentSchedule !== undefined) {
+    const checked = checkPaymentSchedule(input.paymentSchedule)
+    if (!checked.ok) bail('INVALID_ARGUMENT', checked.error)
+    paymentSchedule = checked.value
+  }
+  const scheduleChanged = scheduleKey(paymentSchedule) !== scheduleKey(quote.paymentSchedule ?? null)
 
   /* ---------- 客戶、網站、專案 ---------- */
   let clientId = quote.clientId
@@ -457,7 +473,7 @@ async function applyEdit(
   }
 
   /* ---------- 比對變更 ---------- */
-  const next: Record<Exclude<QuoteEditField, 'items'>, string | null> = {
+  const next: Record<Exclude<QuoteEditField, 'items' | 'paymentSchedule'>, string | null> = {
     title,
     clientId,
     siteId,
@@ -487,7 +503,10 @@ async function applyEdit(
     note: quote.note,
     terms: quote.terms,
   }
-  const headerFields = (Object.keys(next) as (keyof typeof next)[]).filter((k) => next[k] !== prev[k])
+  const headerFields: Exclude<QuoteEditField, 'items'>[] = (Object.keys(next) as (keyof typeof next)[]).filter(
+    (k) => next[k] !== prev[k],
+  )
+  if (scheduleChanged) headerFields.push('paymentSchedule')
   const fields: QuoteEditField[] = itemsTouched ? [...headerFields, 'items'] : headerFields
 
   const base: QuoteEditResult = {
@@ -527,6 +546,7 @@ async function applyEdit(
       taxMode,
       deliveryMethod: next.deliveryMethod,
       paymentNote,
+      paymentSchedule,
       note: next.note,
       terms: next.terms,
       anchorServiceId,
@@ -584,7 +604,12 @@ async function applyEdit(
 
   const releasedServices = released.map((r) => r.identifier)
   const changes: Record<string, { from: unknown; to: unknown }> = {}
-  for (const k of headerFields) changes[k] = { from: prev[k], to: next[k] }
+  for (const k of headerFields) {
+    changes[k] =
+      k === 'paymentSchedule'
+        ? { from: quote.paymentSchedule ?? null, to: paymentSchedule }
+        : { from: prev[k], to: next[k] }
+  }
 
   return {
     result: {

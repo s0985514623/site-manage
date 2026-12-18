@@ -17,6 +17,8 @@ import {
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core'
 
+import type { PaymentInstallment } from '../lib/payment-schedule'
+
 /**
  * Postgres bytea。Drizzle 沒有內建這個型別，自訂一個以 Buffer 進出。
  * 用於存放回簽報價單等檔案內容。
@@ -264,6 +266,11 @@ export const quotes = pgTable(
     deliveryMethod: text('delivery_method'),
     /** 匯款期限警語，產生時由範本填入實際日期 */
     paymentNote: text('payment_note'),
+    /**
+     * 付款方式：null = 一次付清；陣列 = 分期（每期名稱＋百分比，合計 100）。
+     * 只印在報價單上，不做分期收款追蹤。見 src/lib/payment-schedule.ts
+     */
+    paymentSchedule: jsonb('payment_schedule').$type<PaymentInstallment[]>(),
     clientId: uuid('client_id')
       .notNull()
       .references(() => clients.id, { onDelete: 'restrict' }),

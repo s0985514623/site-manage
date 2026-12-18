@@ -1,6 +1,12 @@
 import { z } from 'zod'
 
 import { taxModeEnum } from '@/db/schema'
+import {
+  INSTALLMENT_LABEL_MAX,
+  MAX_INSTALLMENTS,
+  MIN_INSTALLMENTS,
+  type PaymentInstallment,
+} from '@/lib/payment-schedule'
 
 /**
  * 報價單建立（manual.ts）與編輯（edit.ts）共用的驗證規則。
@@ -42,6 +48,48 @@ export const quoteItemSchema = z.object({
     .refine((v) => Number.isFinite(Number(v)) && Number(v) >= 0, '單價不可為負數'),
   planId: z.string().trim().optional(),
 })
+
+/**
+ * 付款方式的輸入：null = 一次付清；陣列 = 分期。
+ * 百分比可以是數字（MCP）或字串（後台表單），驗證時一律轉成數字。
+ */
+export type PaymentScheduleInput = { label: string; percent: number | string }[] | null
+
+const installmentSchema = z.object({
+  label: z
+    .string()
+    .trim()
+    .min(1, '請填寫每一期的名稱')
+    .max(INSTALLMENT_LABEL_MAX, `每一期的名稱最多 ${INSTALLMENT_LABEL_MAX} 字`),
+  percent: z.preprocess(
+    (v) => (typeof v === 'string' ? (v.trim() === '' ? Number.NaN : Number(v)) : v),
+    z
+      .number({ message: '每一期的百分比必須是 1～99 的整數' })
+      .int('每一期的百分比必須是 1～99 的整數')
+      .min(1, '每一期的百分比必須是 1～99 的整數')
+      .max(99, '每一期的百分比必須是 1～99 的整數'),
+  ),
+})
+
+/** 分期：2～6 期、名稱必填、百分比為 1～99 的整數、合計 100 */
+export const paymentScheduleSchema = z
+  .array(installmentSchema)
+  .min(MIN_INSTALLMENTS, `分期至少要 ${MIN_INSTALLMENTS} 期；只有一期請選一次付清`)
+  .max(MAX_INSTALLMENTS, `分期最多 ${MAX_INSTALLMENTS} 期`)
+  .refine((rows) => rows.reduce((sum, r) => sum + r.percent, 0) === 100, '各期百分比合計必須是 100%')
+
+/**
+ * 驗證付款方式。null = 一次付清（回傳 null）；分期回傳整理過（名稱去空白、百分比轉數字）的陣列。
+ * 失敗回傳 { error } 訊息。
+ */
+export function checkPaymentSchedule(
+  input: PaymentScheduleInput,
+): { ok: true; value: PaymentInstallment[] | null } | { ok: false; error: string } {
+  if (input === null) return { ok: true, value: null }
+  const parsed = paymentScheduleSchema.safeParse(input)
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? '付款方式不正確' }
+  return { ok: true, value: parsed.data.map((r) => ({ label: r.label, percent: r.percent })) }
+}
 
 /** 換行統一成 \n：瀏覽器送出 textarea 時是 \r\n，原樣存檔不應被當成有變更 */
 export function normalizeNewlines(v: string): string

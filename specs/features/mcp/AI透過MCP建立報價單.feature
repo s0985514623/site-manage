@@ -79,3 +79,18 @@ Feature: AI 透過 MCP 建立報價單
       And 報價單 "261218" 的明細應為：
         | description | specNote           | quantity | unitPrice | amount |
         | 基本維護    | 每月備份\n外掛更新 | 1        | 12000     | 12000  |
+
+  Rule: 後置（狀態）- 付款方式與匯款期限
+
+    Example: AI 建立分期付款的報價單
+      When AI 助理呼叫工具 "create_quote"，客戶 "青禾設計"、標題 "官網改版"，付款方式為頭款 50%、尾款 50%，匯款期限 "簽約後 7 日內"
+      Then 工具呼叫成功
+      And 報價單 "261218" 的付款方式應為：
+        | label | percent |
+        | 頭款  | 50      |
+        | 尾款  | 50      |
+      And 報價單 "261218" 的匯款期限應為 "簽約後 7 日內"
+
+    Example: AI 建立報價單時分期合計不是 100% 則失敗
+      When AI 助理呼叫工具 "create_quote"，客戶 "青禾設計"、標題 "官網改版"，付款方式為頭款 50%、尾款 40%
+      Then 工具呼叫失敗，原因為 INVALID_ARGUMENT

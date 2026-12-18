@@ -146,6 +146,9 @@ Table quotes {
   id            uuid          [pk]
   quote_no      text          [not null, unique]
   project_name  text
+  delivery_method text
+  payment_note  text          [note: '匯款期限說明，印在 PDF 交付方式欄']
+  payment_schedule jsonb      [note: '[NEW 0014] 付款方式：null = 一次付清；[{label, percent}] = 分期（2～6 期，整數百分比合計 100）。只印在報價單上，不做分期收款追蹤']
   client_id     uuid          [not null]
   site_id       uuid          [note: '[MODIFIED] 改為可空：專案報價可不綁網站；手動建立的報價單可只掛客戶']
   project_id    uuid          [note: '[NEW] 由專案產生的報價單才有值']

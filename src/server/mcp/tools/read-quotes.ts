@@ -104,6 +104,7 @@ export const readQuoteTools = [
           id: true,
           deliveryMethod: true,
           paymentNote: true,
+          paymentSchedule: true,
           anchorDate: true,
           taxMode: true,
           taxRate: true,
@@ -149,6 +150,8 @@ export const readQuoteTools = [
         ...summary,
         deliveryMethod: q.deliveryMethod,
         paymentNote: q.paymentNote,
+        // null = 一次付清；陣列 = 分期（名稱＋百分比）
+        paymentSchedule: q.paymentSchedule ?? null,
         anchorDate: q.anchorDate,
         taxMode: q.taxMode,
         taxRate: q.taxRate,

@@ -12,6 +12,7 @@ import {
 
 import { formatTw } from '../dates'
 import { formatAmount } from '../money'
+import { paymentLines } from '../payment-schedule'
 import type { Quote, QuoteItem, Client, Settings } from '@/db/schema'
 import { cjkHyphenation } from './hyphenation'
 import { wrapText } from './wrap'
@@ -376,7 +377,9 @@ export function QuoteDocument({ quote, settings, contact, stamps }: QuoteDocumen
         <View style={s.sectionWrap}>
           <View style={s.sectionCol}>
             <Text style={s.sectionHead}>付款方式</Text>
-            <KV label="付款" value={`一次付清　${formatAmount(quote.total, cur)}`} />
+            {paymentLines(quote.total, quote.paymentSchedule, cur).map((line, i) => (
+              <KV key={i} label="付款" value={line} />
+            ))}
             <KV label="付款帳號" value={bank} />
           </View>
           <View style={s.sectionCol}>

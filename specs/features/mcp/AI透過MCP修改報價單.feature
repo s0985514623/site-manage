@@ -116,3 +116,19 @@ Feature: AI 透過 MCP 修改報價單
       And 稽核紀錄應包含：
         | actor    | action        |
         | mcp:Orca | quote.updated |
+
+  Rule: 後置（狀態）- 付款方式：省略不動、null 改回一次付清、陣列為分期
+
+    Example: AI 把報價單改為分期付款並由 get_quote 讀回
+      When AI 助理呼叫工具 "update_quote"，報價單 "261218"，付款方式為頭款 50%、尾款 50%
+      Then 工具呼叫成功
+      And AI 助理呼叫工具 "get_quote" 讀到報價單 "261218" 的 paymentSchedule 為：
+        | label | percent |
+        | 頭款  | 50      |
+        | 尾款  | 50      |
+
+    Example: AI 傳 null 把付款方式改回一次付清
+      Given 報價單 "261218" 的付款方式為頭款 50%、尾款 50%
+      When AI 助理呼叫工具 "update_quote"，報價單 "261218"，paymentSchedule 為 null
+      Then 工具呼叫成功
+      And AI 助理呼叫工具 "get_quote" 讀到報價單 "261218" 的 paymentSchedule 為 null

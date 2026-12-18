@@ -19,7 +19,9 @@ import {
   UUID,
   isRealDate,
   isUniqueViolation,
+  checkPaymentSchedule,
   quoteItemSchema,
+  type PaymentScheduleInput,
 } from './validation'
 
 /**
@@ -52,6 +54,10 @@ export type ManualQuoteInput = {
   /** 報價單標題（project_name）；只掛客戶時必填，否則留空 = 專案名稱／網站名稱 */
   title?: string
   deliveryMethod?: string
+  /** 匯款期限說明（印在 PDF 交付方式欄）；留空 = 不印 */
+  paymentNote?: string
+  /** 付款方式：undefined／null = 一次付清；陣列 = 分期（規則見 checkPaymentSchedule） */
+  paymentSchedule?: PaymentScheduleInput
   /** 留空 = 依開立日自動編號（YYMMDD，同日第二張起 -2） */
   quoteNo?: string
   /** 留空 = 今天 */
@@ -117,6 +123,9 @@ export async function createGeneratedQuote(
   if (currencyRaw && !CURRENCY.test(currencyRaw)) {
     return fail('INVALID_ARGUMENT', CURRENCY_MESSAGE)
   }
+
+  const schedule = checkPaymentSchedule(input.paymentSchedule ?? null)
+  if (!schedule.ok) return fail('INVALID_ARGUMENT', schedule.error)
 
   const quoteNoInput = input.quoteNo?.trim()
   if (quoteNoInput && !QUOTE_NO.test(quoteNoInput)) {
@@ -210,6 +219,8 @@ export async function createGeneratedQuote(
           source: 'generated',
           projectName: title,
           deliveryMethod: input.deliveryMethod?.trim() || null,
+          paymentNote: input.paymentNote?.trim() || null,
+          paymentSchedule: schedule.value,
           clientId: client.id,
           siteId,
           projectId: project?.id ?? null,

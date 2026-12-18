@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { db } from '@/db'
 import { projectCategoryEnum, projectMilestones, projects, projectStatusEnum, quoteItems, quotes, taxModeEnum } from '@/db/schema'
 import { env } from '@/lib/env'
+import { INSTALLMENT_LABEL_MAX, MAX_INSTALLMENTS, MIN_INSTALLMENTS } from '@/lib/payment-schedule'
 import { addMilestone, toggleMilestoneDone, updateMilestone } from '@/server/projects/milestones'
 import {
   createProject,
@@ -251,6 +252,17 @@ const quoteItem = z.object({
   planId: z.string().optional().describe('方案範本 id（list_reference_data 查）'),
 })
 
+const installment = z.strictObject({
+  label: z.string().describe(`期別名稱，例如「頭款」「尾款」（最多 ${INSTALLMENT_LABEL_MAX} 字）`),
+  percent: z.number().describe('這一期佔總額的百分比（1～99 的整數）'),
+})
+
+const paymentScheduleDescription =
+  `付款方式。省略或 null = 一次付清；陣列 = 分期（${MIN_INSTALLMENTS}～${MAX_INSTALLMENTS} 期，百分比為整數、合計 100），` +
+  '例如 [{"label":"頭款","percent":50},{"label":"尾款","percent":50}]。' +
+  'PDF 每期印「名稱 百分比%　金額」，金額 = 總額 × 百分比四捨五入到整數，最後一期吃尾差。' +
+  '只印在報價單上，不做分期收款追蹤：登記收款仍是整張一次。'
+
 const createQuoteTool = defineTool({
   name: 'create_quote',
   access: 'write',
@@ -258,7 +270,8 @@ const createQuoteTool = defineTool({
     '手動建立報價單。建立後一律停在草稿：不推 LINE、不寄信，請管理者到後台確認後再寄出（MCP 不提供寄出）。' +
     '可以只掛客戶（此時 title 必填），或掛網站／專案（掛專案時網站跟著專案走）。' +
     '單號留空自動編號（YYMMDD）；開立日留空 = 今天；有效期限留空 = 開立日 + 預設天數；' +
-    '稅別留空 = 預設稅別；terms 省略 = 預設條款、空字串 = 不印條款。',
+    '稅別留空 = 預設稅別；terms 省略 = 預設條款、空字串 = 不印條款。' +
+    'paymentSchedule 省略 = 一次付清。',
   inputSchema: {
     clientId: z.string().describe('客戶 id（UUID）'),
     siteId: z.string().optional().describe('網站 id（必須屬於該客戶）'),
@@ -272,6 +285,8 @@ const createQuoteTool = defineTool({
     ),
     currency: z.string().optional().describe('三碼幣別，預設專案幣別或 TWD'),
     deliveryMethod: z.string().optional().describe('交付方式'),
+    paymentNote: z.string().optional().describe('匯款期限說明（印在 PDF 交付方式欄）'),
+    paymentSchedule: z.array(installment).nullable().optional().describe(paymentScheduleDescription),
     note: z.string().optional().describe('備註'),
     terms: z.string().optional().describe('條款；省略 = 預設條款、空字串 = 不印條款'),
     items: z.array(quoteItem).min(1).describe('報價明細，至少一項'),
@@ -290,6 +305,8 @@ const createQuoteTool = defineTool({
           taxMode: args.taxMode,
           currency: args.currency,
           deliveryMethod: args.deliveryMethod,
+          paymentNote: args.paymentNote,
+          paymentSchedule: args.paymentSchedule,
           note: args.note,
           terms: args.terms,
           items: args.items.map((i) => ({
@@ -341,7 +358,7 @@ const updateQuoteTool = defineTool({
     '等你確認的報價單改完會退回草稿，LINE 上的確認按鈕失效。已寄出之後、以及上傳的 PDF 報價單都不能改。' +
     '改完仍是草稿：不推 LINE、不寄信，請管理者到後台確認後再寄出（MCP 不提供寄出）。' +
     '表頭是 patch：省略的欄位不動；siteId、projectId、deliveryMethod、paymentNote、note、terms 傳 null 清空，' +
-    'title 傳 null 回到預設標題（專案／網站名稱）。' +
+    'title 傳 null 回到預設標題（專案／網站名稱）。paymentSchedule 傳 null = 改回一次付清、傳陣列 = 分期。' +
     'items 有傳就是「整份新清單」（陣列順序即排序）：要保留的列帶 get_quote 回傳的明細 id（itemId），新列不帶。' +
     '防漏傳：傳 items 時 expectedUpdatedAt 必填；要刪除的既有列必須把明細 id 列在 removeItemIds，' +
     '既有列沒出現在 items、也不在 removeItemIds 時整個呼叫失敗（INVALID_ARGUMENT），不會默默刪除。' +
@@ -365,6 +382,11 @@ const updateQuoteTool = defineTool({
       .describe('exclusive = 未稅另加營業稅、inclusive = 含稅、none = 免稅；稅率沿用這張報價單的稅率'),
     deliveryMethod: z.string().nullable().optional().describe('交付方式；null = 清空'),
     paymentNote: z.string().nullable().optional().describe('匯款期限說明；null = 清空'),
+    paymentSchedule: z
+      .array(installment)
+      .nullable()
+      .optional()
+      .describe(`${paymentScheduleDescription}更新時：省略 = 不動、null = 改回一次付清。`),
     note: z.string().nullable().optional().describe('內部備註（PDF 不印）；null = 清空'),
     terms: z.string().nullable().optional().describe('條款（PDF 備註欄）；null = 清空'),
     items: z.array(quoteEditItem).optional().describe('整份新的明細清單（至少一項）；省略 = 明細不動'),
@@ -387,6 +409,7 @@ const updateQuoteTool = defineTool({
       taxMode: args.taxMode,
       deliveryMethod: patchValue(args.deliveryMethod),
       paymentNote: patchValue(args.paymentNote),
+      paymentSchedule: args.paymentSchedule,
       note: patchValue(args.note),
       terms: patchValue(args.terms),
       items: args.items?.map((i) => ({

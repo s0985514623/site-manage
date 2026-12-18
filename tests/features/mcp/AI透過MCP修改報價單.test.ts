@@ -308,4 +308,35 @@ describe('AI 透過 MCP 修改報價單', () => {
     expect(activity.isError).toBe(false)
     expect(JSON.stringify(activity.data)).toContain('"fields"')
   })
+
+  it('AI 把報價單改為分期付款並由 get_quote 讀回', async () => {
+    const quoteId = await 報價單id('261218')
+    const schedule = [
+      { label: '頭款', percent: 50 },
+      { label: '尾款', percent: 50 },
+    ]
+    const r = await 呼叫工具('update_quote', { quoteId, paymentSchedule: schedule })
+    expect(r.isError).toBe(false)
+    expect(r.data.changed).toBe(true)
+    const got = await 呼叫工具('get_quote', { quoteId })
+    expect(got.data.paymentSchedule).toEqual(schedule)
+  })
+
+  it('AI 傳 null 把付款方式改回一次付清', async () => {
+    const quoteId = await 報價單id('261218')
+    await db
+      .update(quotes)
+      .set({
+        paymentSchedule: [
+          { label: '頭款', percent: 50 },
+          { label: '尾款', percent: 50 },
+        ],
+      })
+      .where(eq(quotes.id, quoteId))
+    const r = await 呼叫工具('update_quote', { quoteId, paymentSchedule: null })
+    expect(r.isError).toBe(false)
+    expect(r.data.changed).toBe(true)
+    const got = await 呼叫工具('get_quote', { quoteId })
+    expect(got.data.paymentSchedule).toBeNull()
+  })
 })

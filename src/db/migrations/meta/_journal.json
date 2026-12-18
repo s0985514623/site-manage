@@ -99,6 +99,13 @@
       "when": 1797563944987,
       "tag": "0013_api_tokens",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1797582923163,
+      "tag": "0014_quote_payment_schedule",
+      "breakpoints": true
     }
   ]
 }

@@ -871,6 +871,8 @@ components:
         projectId: { type: string, format: uuid, nullable: true }
         title: { type: string, nullable: true, description: 存 project_name；只掛客戶時必填，否則留空 = 專案名稱／網站名稱 }
         deliveryMethod: { type: string, nullable: true }
+        paymentNote: { type: string, nullable: true, description: 匯款期限說明（印在 PDF 交付方式欄） }
+        paymentSchedule: { $ref: '#/components/schemas/PaymentSchedule' }
         quoteNo: { type: string, nullable: true, pattern: '^[\w-]{1,40}$', description: 留空 = 依開立日 YYMMDD（同日 -2、-3） }
         issueDate: { type: string, format: date, nullable: true, description: 留空 = 今天 }
         validUntil: { type: string, format: date, nullable: true, description: 留空 = issueDate + settings.quoteValidDays }
@@ -883,6 +885,23 @@ components:
           minItems: 1
           description: 合計 0 元允許（贈送項目），頁面顯示提醒
           items: { $ref: '#/components/schemas/ProjectQuoteItemInput' }
+
+    PaymentSchedule:
+      type: array
+      nullable: true
+      minItems: 2
+      maxItems: 6
+      description: |
+        付款方式。null（或未送）= 一次付清；陣列 = 分期，名稱必填（最多 20 字）、百分比為 1～99 的整數、合計 100。
+        PDF 每期印「名稱 百分比%　金額」，金額 = total × 百分比四捨五入到整數，最後一期吃尾差。
+        編輯時：未送 = 維持原值、null = 改回一次付清。violation：INVALID_ARGUMENT。
+        只印在報價單上，不做分期收款追蹤（登記收款仍是整張一次）。
+      items:
+        type: object
+        required: [label, percent]
+        properties:
+          label: { type: string, maxLength: 20 }
+          percent: { type: integer, minimum: 1, maximum: 99 }
 
     QuoteSummary:
       type: object

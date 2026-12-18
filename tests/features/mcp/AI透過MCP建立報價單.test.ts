@@ -180,4 +180,39 @@ describe('AI 透過 MCP 建立報價單', () => {
       },
     ])
   })
+
+  it('AI 建立分期付款的報價單', async () => {
+    const r = await 呼叫工具('create_quote', {
+      clientId: await 客戶id('青禾設計'),
+      title: '官網改版',
+      items: 一項('官網改版', 1, 30000),
+      paymentSchedule: [
+        { label: '頭款', percent: 50 },
+        { label: '尾款', percent: 50 },
+      ],
+      paymentNote: '簽約後 7 日內',
+    })
+    expect(r.isError).toBe(false)
+    expect(await 報價單('261218')).toMatchObject({
+      paymentSchedule: [
+        { label: '頭款', percent: 50 },
+        { label: '尾款', percent: 50 },
+      ],
+      paymentNote: '簽約後 7 日內',
+    })
+  })
+
+  it('AI 建立報價單時分期合計不是 100% 則失敗', async () => {
+    const r = await 呼叫工具('create_quote', {
+      clientId: await 客戶id('青禾設計'),
+      title: '官網改版',
+      items: 一項('官網改版', 1, 30000),
+      paymentSchedule: [
+        { label: '頭款', percent: 50 },
+        { label: '尾款', percent: 40 },
+      ],
+    })
+    應失敗(r, 'INVALID_ARGUMENT')
+    expect(await 報價單('261218')).toBeUndefined()
+  })
 })

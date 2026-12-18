@@ -6,6 +6,14 @@ import { ActionForm } from './action-form'
 import { Button, Field, Input, Select, Textarea } from './ui'
 import { advanceByCycle, formatPeriod, renewalPeriodStart, type BillingCycle, type DateStr } from '@/lib/dates'
 import { computeTotals, formatMoney, lineAmountCents, TAX_MODE_LABEL, type TaxMode } from '@/lib/money'
+import {
+  DEFAULT_INSTALLMENTS,
+  INSTALLMENT_LABEL_MAX,
+  MAX_INSTALLMENTS,
+  MIN_INSTALLMENTS,
+  installmentAmounts,
+  type PaymentInstallment,
+} from '@/lib/payment-schedule'
 import { createManualQuoteAction } from '@/server/actions/manual-quote'
 import { updateQuoteAction } from '@/server/actions/quote-edit'
 
@@ -34,6 +42,11 @@ type Row = {
 const MAX_RENEWAL_PERIODS = 10
 
 let nextKey = 1
+
+/** 分期的一列（百分比以字串保存，方便輸入中途的空白） */
+type InstallmentRow = { key: number; label: string; percent: string }
+const toInstallmentRows = (list: readonly PaymentInstallment[]): InstallmentRow[] =>
+  list.map((i) => ({ key: nextKey++, label: i.label, percent: String(i.percent) }))
 const blankRow = (): Row => ({
   key: nextKey++,
   itemId: '',
@@ -63,6 +76,8 @@ export type QuoteFormEdit = {
     currency: string
     deliveryMethod: string
     paymentNote: string
+    /** null = 一次付清 */
+    paymentSchedule: PaymentInstallment[] | null
     note: string
   }
   items: {
@@ -140,6 +155,12 @@ export function ManualQuoteForm({
       : [blankRow()],
   )
 
+  const initialSchedule = edit?.values.paymentSchedule ?? null
+  const [installmentMode, setInstallmentMode] = useState(Boolean(initialSchedule))
+  const [installments, setInstallments] = useState<InstallmentRow[]>(() =>
+    toInstallmentRows(initialSchedule ?? DEFAULT_INSTALLMENTS),
+  )
+
   const renewal = edit?.mode === 'renewal'
   const clientSites = sites.filter((s) => s.clientId === clientId)
   const clientProjects = projects.filter((p) => p.clientId === clientId)
@@ -191,6 +212,20 @@ export function ManualQuoteForm({
     defaults.taxRate,
   )
   const zeroTotal = filledRows.length > 0 && Number(totals.total) === 0
+
+  const percentSum = installments.reduce((sum, r) => sum + (Number(r.percent) || 0), 0)
+  const percentsValid = installments.every((r) => /^\d+$/.test(r.percent.trim()) && Number(r.percent) >= 1)
+  const installmentPreview =
+    percentsValid && percentSum === 100
+      ? installmentAmounts(
+          totals.total,
+          installments.map((r) => ({ label: r.label, percent: Number(r.percent) })),
+        )
+      : null
+
+  function updateInstallment(key: number, patch: Partial<InstallmentRow>) {
+    setInstallments((all) => all.map((r) => (r.key === key ? { ...r, ...patch } : r)))
+  }
 
   return (
     <ActionForm
@@ -307,10 +342,89 @@ export function ManualQuoteForm({
               <Input name="currency" placeholder="TWD" maxLength={3} defaultValue={edit?.values.currency} />
             </Field>
           )}
-          {edit && (
-            <Field label="匯款期限" hint="選填，印在報價單上" className="sm:col-span-3">
-              <Input name="paymentNote" defaultValue={edit.values.paymentNote} />
-            </Field>
+          <Field label="匯款期限" hint="選填，印在報價單的交付方式欄" className="sm:col-span-3">
+            <Input name="paymentNote" defaultValue={edit?.values.paymentNote} />
+          </Field>
+        </section>
+
+        <section className="space-y-3">
+          <h3 className="text-sm font-medium">付款方式</h3>
+          <div className="flex gap-4 text-sm">
+            <label className="flex items-center gap-1.5">
+              <input
+                type="radio"
+                name="paymentMode"
+                value="single"
+                checked={!installmentMode}
+                onChange={() => setInstallmentMode(false)}
+              />
+              一次付清
+            </label>
+            <label className="flex items-center gap-1.5">
+              <input
+                type="radio"
+                name="paymentMode"
+                value="installments"
+                checked={installmentMode}
+                onChange={() => setInstallmentMode(true)}
+              />
+              分期
+            </label>
+          </div>
+          {installmentMode && (
+            <div className="space-y-2">
+              {installments.map((row, index) => (
+                <div key={row.key} className="grid gap-2 sm:grid-cols-[12rem_6rem_1fr_auto] sm:items-center">
+                  <Input
+                    name="installmentLabel"
+                    aria-label={`第 ${index + 1} 期名稱`}
+                    placeholder="名稱，例如：頭款"
+                    maxLength={INSTALLMENT_LABEL_MAX}
+                    value={row.label}
+                    onChange={(e) => updateInstallment(row.key, { label: e.target.value })}
+                  />
+                  <div className="flex items-center gap-1">
+                    <Input
+                      name="installmentPercent"
+                      aria-label={`第 ${index + 1} 期百分比`}
+                      inputMode="numeric"
+                      value={row.percent}
+                      onChange={(e) => updateInstallment(row.key, { percent: e.target.value })}
+                    />
+                    <span className="text-sm text-muted">%</span>
+                  </div>
+                  <span className="text-sm text-muted tabular">
+                    {installmentPreview ? formatMoney(installmentPreview[index]) : '—'}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={installments.length <= MIN_INSTALLMENTS}
+                    onClick={() => setInstallments((all) => all.filter((r) => r.key !== row.key))}
+                  >
+                    移除
+                  </Button>
+                </div>
+              ))}
+              <div className="flex flex-wrap items-center gap-3">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={installments.length >= MAX_INSTALLMENTS}
+                  onClick={() =>
+                    setInstallments((all) => [...all, { key: nextKey++, label: '', percent: '' }])
+                  }
+                >
+                  ＋ 新增一期
+                </Button>
+                <span className={`text-sm tabular ${percentSum === 100 ? 'text-muted' : 'text-warning'}`}>
+                  合計 {percentSum}%{percentSum === 100 ? '' : '（必須是 100%）'}
+                </span>
+              </div>
+              <p className="text-xs text-muted">
+                每期金額 = 總額 × 百分比，四捨五入到整數，最後一期吃尾差。只印在報價單上；登記收款仍是整張一次。
+              </p>
+            </div>
           )}
         </section>
 
