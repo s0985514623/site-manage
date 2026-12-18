@@ -26,7 +26,7 @@ import { updateSettings } from '@/lib/settings'
 import { generateAgentToken } from '@/server/agent/token'
 import { createApiToken } from '@/server/api-tokens'
 import { handleMcpPost } from '@/server/mcp/handler'
-import { readTools } from '@/server/mcp/tools/read'
+import { ALL_TOOLS } from '@/server/mcp/tools'
 
 import { 今天是 } from '../../support/clock'
 import {
@@ -554,8 +554,12 @@ describe('AI 透過 MCP 查詢資料', () => {
       get_invoice_period: { periodStart: '2026-11-01' },
       list_reference_data: {},
       list_activity: {},
+      whoami: {},
     }
-    expect(Object.keys(calls).sort()).toEqual(readTools.map((t) => t.name).sort())
+    // 對照所有 access = read 的工具（含 system 的 whoami），不只線 R 的 readTools
+    expect(Object.keys(calls).sort()).toEqual(
+      ALL_TOOLS.filter((t) => t.access === 'read').map((t) => t.name).sort(),
+    )
 
     for (const [name, args] of Object.entries(calls)) {
       const r = await 呼叫工具(name, args)

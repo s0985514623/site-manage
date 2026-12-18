@@ -98,6 +98,11 @@
 - **客戶／網站服務層**：寫入邏輯從 server action 抽到 `src/server/clients.ts`、`src/server/sites.ts`（patch 語意：沒傳 = 維持原值、空字串 = 清空；網站不能換客戶）。action 只剩 FormData 解析＋revalidate／redirect，行為以 `tests/regression/client-site-actions.test.ts` 鎖住（舊版與新版 action 都通過同一組測試）。
 - 讀取回傳（Q6）：客戶／網站自由備註、聯絡人 email／電話**要回傳**；帳密密文、EPP Code、權杖、檔案本體**永不回傳**（線 R 的 dto.ts 負責）。
 - 報價（Q7）停草稿不寄出；範圍（Q8）含聯絡人、里程碑，不含服務項目／收款／發票／轉維運；新網站專案改完成（Q9）回 `handoverRequired: true` 並提示到後台。
+- **工具清單（2026-12-18 三條線整合後，共 29 支）**：唯讀權杖看得到 17 支讀取；讀寫權杖再加 12 支寫入；沒有 `delete_` 工具（`tests/features/mcp/MCP權杖與驗證.test.ts` 鎖住完整清單）。
+  - 讀取（線 R，`tools/read-*.ts`）：`search`、`list_clients`、`get_client`、`list_contacts`、`list_sites`、`get_site`、`list_services`、`list_projects`、`get_project`、`list_milestones`、`list_updates`、`list_quotes`、`get_quote`、`get_invoice_period`、`list_reference_data`、`list_activity`；加上地基的 `whoami`。回傳都經過 `src/server/mcp/dto.ts` 白名單；「所有讀取工具不回傳敏感欄位」測試對照全部 access = read 的工具（含 `whoami`），新增讀取工具沒補參數會失敗。
+  - 寫入 W1（`tools/write-clients-sites.ts`）：`create_client`、`update_client`、`create_contact`、`update_contact`、`create_site`、`update_site`。
+  - 寫入 W2（`tools/write-projects.ts`）：`create_project`、`update_project`、`add_milestone`、`update_milestone`、`add_update`、`create_quote`。
+  - **與原計畫的差異**：W1 的 `save_contact` 拆成 `create_contact`／`update_contact`（服務層 `src/server/clients.ts` 新增 `createContact`／`updateContact`，`saveContact` 改回傳 id）；W2 的 `set_project_status` 併入 `update_project`（傳 `status`，new_site 改完成時回 `handoverRequired`），`toggle_milestone` 併入 `update_milestone`（傳 `done`）。讀取多了 `list_contacts`、`list_milestones`。
 - 連線：`claude mcp add --transport http --scope user site-manager https://site-manager.ren-codes.com/api/mcp --header "Authorization: Bearer <權杖>"`；Orca bot 沿用 Claude Code 的 MCP。
 
 ### AI 連 Kinsta 網站（2026-12-01 追加）
