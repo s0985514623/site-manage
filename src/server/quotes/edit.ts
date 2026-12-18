@@ -14,7 +14,7 @@ import {
   type Service,
 } from '@/db/schema'
 import { logActivity } from '@/lib/activity'
-import { formatPeriod } from '@/lib/dates'
+import { formatPeriod, plusDays } from '@/lib/dates'
 import { SERVICE_TYPE_LABEL } from '@/lib/labels'
 import { computeTotals, fromCents, lineAmountCents, toCents, type TaxMode } from '@/lib/money'
 import { renewalPaymentNote, renewalPeriod } from '@/lib/quote-builder'
@@ -31,6 +31,7 @@ import {
   UUID,
   isRealDate,
   isUniqueViolation,
+  normalizeNewlines,
   quoteItemSchema,
 } from './validation'
 
@@ -74,7 +75,7 @@ import {
  * - 版本 = quotes.updated_at 的 ISO 字串（quoteVersion()）。不加 version 欄位、不需要 migration。
  * - 交易內 SELECT … FOR UPDATE 讀到報價單後，在 JS 端比較 quoteVersion(row.updatedAt) === expectedUpdatedAt
  *   （postgres 存到微秒、JS Date 只有毫秒，不要在 SQL 直接比等號）。不符 → QUOTE_MODIFIED。
- * - expectedUpdatedAt：後台表單一定帶；MCP 選填（沒帶就不檢查）。
+ * - expectedUpdatedAt：後台表單一定帶；MCP 只改表頭時選填（沒帶就不檢查），傳 items 時必填（MCP 工具層檢查，見 update_quote）。
  * - 每次寫入都把 updated_at 設成 new Date()（毫秒精度），回傳新的版本給呼叫端。
  *
  * ── 稽核（Q7）────────────────────────────────────────────
@@ -207,6 +208,7 @@ export async function updateQuote(
   actor: string,
 ): Promise<QuoteEditResult> {
   if (!UUID.test(quoteId ?? '')) return fail('NOT_FOUND', '找不到這張報價單')
+  input = normalizeInput(input)
 
   const planOf = new Map<string, PlanRow>()
   if (input.items?.some((i) => !i.itemId?.trim() && i.planId?.trim())) {
@@ -236,6 +238,26 @@ export async function updateQuote(
 /* ------------------------------------------------------------------ */
 /* 內部                                                                 */
 /* ------------------------------------------------------------------ */
+
+/**
+ * 所有文字欄位的換行統一成 \n。瀏覽器送出 textarea 是 \r\n，資料庫裡排程產生的是 \n；
+ * 不統一的話原樣存檔也會被判定為有變更（等你確認的單被退回草稿、LINE 按鈕作廢）。
+ */
+function normalizeInput(input: QuoteEditInput): QuoteEditInput {
+  const out: QuoteEditInput = { ...input }
+  for (const key of Object.keys(out) as (keyof QuoteEditInput)[]) {
+    const v = out[key]
+    if (typeof v === 'string') (out as Record<string, unknown>)[key] = normalizeNewlines(v)
+  }
+  if (input.items) {
+    out.items = input.items.map((i) => ({
+      ...i,
+      description: normalizeNewlines(i.description),
+      specNote: normalizeNewlines(i.specNote),
+    }))
+  }
+  return out
+}
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
 type PlanRow = { id: string; name: string; specNote: string; priceAmount: string | null }
@@ -284,7 +306,8 @@ async function applyEdit(
   config: Awaited<ReturnType<typeof getSettings>>,
 ): Promise<EditOutcome> {
   /* ---------- 鎖住報價單，檢查狀態與版本 ---------- */
-  // FOR UPDATE：與寄出（條件式 UPDATE）、另一個編輯互相排隊，寄出的一定是存檔後的內容
+  // FOR UPDATE：與寄出、LINE 取消、另一個編輯互相排隊。寄出在搶佔（同樣 FOR UPDATE）之後才讀報價單與收件人，
+  // 所以寄出的一定是存檔後的內容；LINE 路徑只收 pending_approval，被這裡退回草稿的單不會被寄出或取消
   const [quote] = await tx.select().from(quotes).where(eq(quotes.id, quoteId)).for('update')
   if (!quote) bail('NOT_FOUND', '找不到這張報價單')
 
@@ -719,7 +742,11 @@ function planItems(
     }
     if (prev?.serviceId && service) {
       const periods = Number(data.quantity)
-      const computed = renewalPeriod(service, periods)
+      // 期間以這張單原本的起日為準：開單後服務頁若改過到期日，起訖也不會對不上
+      const computed = renewalPeriod(
+        prev.periodStart ? { ...service, expiresAt: plusDays(prev.periodStart, -1) } : service,
+        periods,
+      )
       // 起日不變（排程用 service_id + period_start 判斷同一期是否取消過）；期數有變才重算迄日
       periodStart = prev.periodStart ?? computed.periodStart
       periodEnd = periods === Number(prev.quantity) && prev.periodEnd ? prev.periodEnd : computed.periodEnd

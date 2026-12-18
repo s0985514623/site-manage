@@ -1,8 +1,10 @@
+import { randomUUID } from 'node:crypto'
+
 import { asc, eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import { db } from '@/db'
-import { activityLogs, quotes } from '@/db/schema'
+import { activityLogs, quoteItems, quotes } from '@/db/schema'
 import { createApproval } from '@/lib/approvals'
 import { updateSettings } from '@/lib/settings'
 import { createApiToken } from '@/server/api-tokens'
@@ -78,6 +80,15 @@ async function 已推播LINE等待確認(quoteNo: string) {
   await createApproval(id)
 }
 
+async function 明細描述(quoteId: string): Promise<string[]> {
+  const rows = await db
+    .select({ description: quoteItems.description })
+    .from(quoteItems)
+    .where(eq(quoteItems.quoteId, quoteId))
+    .orderBy(asc(quoteItems.sortOrder))
+  return rows.map((r) => r.description)
+}
+
 describe('AI 透過 MCP 修改報價單', () => {
   beforeEach(async () => {
     今天是('2026-12-18')
@@ -145,6 +156,61 @@ describe('AI 透過 MCP 修改報價單', () => {
     應失敗(await 呼叫工具('update_quote', { quoteId: 'abc', title: '改標題' }), 'NOT_FOUND')
   })
 
+  it('傳 items 沒帶 expectedUpdatedAt 時失敗', async () => {
+    const quoteId = await 報價單id('261218')
+    const before = await 明細描述(quoteId)
+    const keep = (await 呼叫工具('get_quote', { quoteId })).data.items as { id: string }[]
+    const r = await 呼叫工具('update_quote', {
+      quoteId,
+      items: [
+        { itemId: keep[0].id, description: '顧問諮詢', quantity: 2, unit: '小時', unitPrice: 3000 },
+        { description: '交通費', quantity: 1, unit: '式', unitPrice: 500 },
+      ],
+    })
+    應失敗(r, 'INVALID_ARGUMENT')
+    expect(await 明細描述(quoteId)).toEqual(before)
+  })
+
+  it('漏傳既有列又沒列在 removeItemIds 時失敗', async () => {
+    const quoteId = await 報價單id('261218')
+    const got = await 呼叫工具('get_quote', { quoteId })
+    const r = await 呼叫工具('update_quote', {
+      quoteId,
+      expectedUpdatedAt: got.data.updatedAt,
+      items: [{ description: '網站健檢', quantity: 1, unit: '次', unitPrice: 2000 }],
+    })
+    應失敗(r, 'INVALID_ARGUMENT')
+    expect(await 明細描述(quoteId)).toEqual(['顧問諮詢'])
+    expect((await 報價單('261218'))?.total).toBe('6300.00')
+  })
+
+  it('用 removeItemIds 明確刪除既有列', async () => {
+    const quoteId = await 報價單id('261218')
+    const got = await 呼叫工具('get_quote', { quoteId })
+    const items = got.data.items as { id: string }[]
+    const r = await 呼叫工具('update_quote', {
+      quoteId,
+      expectedUpdatedAt: got.data.updatedAt,
+      items: [{ description: '網站健檢', quantity: 1, unit: '次', unitPrice: 2000 }],
+      removeItemIds: [items[0].id],
+    })
+    expect(r.isError).toBe(false)
+    expect(r.data.itemsRemoved).toBe(1)
+    expect(await 明細描述(quoteId)).toEqual(['網站健檢'])
+
+    // removeItemIds 不能單獨傳、不能列別張單的明細
+    const again = await 呼叫工具('get_quote', { quoteId })
+    const r2 = await 呼叫工具('update_quote', { quoteId, removeItemIds: [items[0].id] })
+    應失敗(r2, 'INVALID_ARGUMENT')
+    const r3 = await 呼叫工具('update_quote', {
+      quoteId,
+      expectedUpdatedAt: again.data.updatedAt,
+      items: [{ itemId: (again.data.items as { id: string }[])[0].id, description: '網站健檢', quantity: 1, unit: '次', unitPrice: 2000 }],
+      removeItemIds: [randomUUID()],
+    })
+    應失敗(r3, 'NOT_FOUND')
+  })
+
   it('已寄出的報價單不能修改', async () => {
     await 有報價單({ quote_no: 'Q-001', client: '青禾設計', status: 'sent', valid_until: '2027-01-01', total: '1000' })
     const r = await 呼叫工具('update_quote', { quoteId: await 報價單id('Q-001'), title: '改標題' })
@@ -201,6 +267,7 @@ describe('AI 透過 MCP 修改報價單', () => {
 
     const r = await 呼叫工具('update_quote', {
       quoteId,
+      expectedUpdatedAt: got.data.updatedAt,
       items: [
         { itemId: keep.id, description: '顧問諮詢', quantity: 2, unit: '小時', unitPrice: 3500 },
         { description: '交通費', quantity: 1, unit: '式', unitPrice: 500 },

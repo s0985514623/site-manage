@@ -43,6 +43,13 @@ export const quoteItemSchema = z.object({
   planId: z.string().trim().optional(),
 })
 
+/** 換行統一成 \n：瀏覽器送出 textarea 時是 \r\n，原樣存檔不應被當成有變更 */
+export function normalizeNewlines(v: string): string
+export function normalizeNewlines(v: string | undefined): string | undefined
+export function normalizeNewlines(v: string | undefined): string | undefined {
+  return v === undefined ? v : v.replace(/\r\n?/g, '\n')
+}
+
 /** Postgres 唯一索引衝突（23505），drizzle 有時包在 cause 裡 */
 export function isUniqueViolation(error: unknown): boolean {
   const e = error as { code?: string; cause?: { code?: string } }

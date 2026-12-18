@@ -80,10 +80,18 @@
   - Q8 同一輪做 MCP `update_quote`。Q9 一般報價單可以換客戶，網站／專案要跟著換成新客戶的，頁面提示收件人會變。Q10 改開立日不自動重編單號。Q11 擋同時編輯。
 - **兩種編輯模式**：一般單（手動、專案、MCP 建立）表頭與明細全部可改，驗證與手動建立共用 `src/server/quotes/validation.ts`；續約單（明細有 `service_id`）客戶／網站／專案／幣別鎖定，續約明細數量 = 期數（1～10 整數）、單位鎖定，`period_end` 與「使用期間」那行用 `renewalPeriod()` 重算（標記已續約靠它推到期日）；移除錨點那列時錨點改為剩下最早到期的，匯款期限若是系統原文就跟著重算。
 - 明細整份取代：既有列帶 `itemId`（保留 id），新列不帶，順序即排序；`service_id` 不能從外部指定。金額用這張單自己的稅率重算。
+  - **MCP 防漏傳**（Code Review S2）：`update_quote` 傳 `items` 時 `expectedUpdatedAt` 必填，要刪除的既有列必須列在 `removeItemIds`；既有列沒出現在 `items`、也不在 `removeItemIds` 時整個呼叫回 `INVALID_ARGUMENT`，不會默默刪除（AI 常只傳要改的那一列）。`removeItemIds` 只能和 `items` 一起傳；回傳 `itemsRemoved`。只改表頭時 `expectedUpdatedAt` 仍是選填。後台表單一定送整份明細，不需要這個保護。
+- 文字欄位的換行一律統一成 `\n`（服務層 `updateQuote` 與兩個表單解析都做）：瀏覽器送出 textarea 是 `\r\n`，不統一的話原樣存檔也會被判定為有變更，等你確認的單被退回草稿（Code Review S1）。
+- 續約明細改期數時，期間以這張單原本的起日推算（`period_start` 前一天當作到期日），開單後服務頁改過到期日也不會起訖對不上；編輯頁的預覽用同一個基準（Code Review L1）。
 - **樂觀鎖**：版本 = `quotes.updated_at` 的 ISO 字串（不加欄位、**不需要 migration**）；交易內 `SELECT … FOR UPDATE` 後在 JS 比較，不符回新違規類型 `QUOTE_MODIFIED`。後台必帶，MCP 選填（`get_quote` 的 `updatedAt`）。
-- PDF 本來就是即時渲染、不快取，改完檢視或寄出的就是新版；寄出搶佔與編輯的列鎖互斥，不會寄出舊版。
+- PDF 本來就是即時渲染、不快取，改完檢視或寄出的就是新版。
+- **與寄出／LINE 的併發**（Code Review M1、M2，`tests/regression/quote-edit-race.test.ts`）：
+  - 寄出（`sendQuoteToClient`）的搶佔改成交易內 `SELECT … FOR UPDATE` 再改狀態，與編輯互斥；**搶佔成功之後才讀報價單與收件人**（之前是搶佔前讀，和換客戶的編輯同時發生時會寄給舊客戶、內文是舊合計）。搶佔後發現沒有收件人就還原狀態、回 `NO_RECIPIENT`。
+  - LINE 的確認與取消只作用在 `pending_approval`：`sendQuoteToClient(…, { fromStatuses: ['pending_approval'] })`、`cancelQuote(…, { fromStatuses: ['pending_approval'] })`（條件式 UPDATE）。token 消耗之後、搶佔之前報價單若被編輯退回草稿，LINE 路徑撲空、回覆「狀態已經變更」，不寄出也不作廢草稿。後台寄出仍可從草稿或等你確認寄出；後台取消可取消草稿、等你確認、已寄出、已同意。
+  - LINE 寄信失敗時「退回草稿」改成只在狀態仍是 `pending_approval` 時才做（之前會把已被後台寄出的單改回草稿）。
 - **與計畫的差異**：上傳單編輯（原 T4）不做（Q5）；`/quotes/new` 與編輯頁共用選單資料 `src/app/(dashboard)/quotes/_form-options.ts`；MCP 表頭欄位傳 `null` = 清空。
-- **已知問題（未修）**：條款清空後 PDF 仍印設定頁的條款——`quote.terms` 空字串存成 `null`，而 PDF 是 `quote.terms ?? settings.quoteTerms`。手動建立也一樣，之後另案處理。
+- **已知問題（未修）**：條款清空後 PDF 仍印設定頁的條款——`quote.terms` 空字串存成 `null`，而 PDF 是 `quote.terms ?? settings.quoteTerms`。手動建立也一樣，之後另案處理。先把表單提示改成符合實際行為（建立：「清空也會印設定頁的條款」；編輯：「留空 = 印設定頁的報價條款」），編輯頁條款欄不再預填設定頁條款，避免存一次就把設定頁條款快照進報價單（Code Review L2）。
+- **Code Review 低優先未做**：L3 一般單換專案時標題維持舊專案名稱（存的是 `project_name`），需要時手動改標題；L4 續約單清空標題回到網站名稱，不是排程原本的「<網站>續約」。L5（編輯頁明細排序加 `id` 次序）已修。
 
 ### 報價單狀態篩選（2026-11-26 追加）
 - 報價單列表上方有狀態篩選（全部＋7 種狀態，各帶張數），用 `?status=` 網址參數，跟專案列表同一種做法。

@@ -1,4 +1,5 @@
 import type { QuoteEditInput, QuoteEditItemInput } from './edit'
+import { normalizeNewlines } from './validation'
 import type { ManualQuoteInput, ManualQuoteItemInput } from './manual'
 
 /**
@@ -11,9 +12,9 @@ import type { ManualQuoteInput, ManualQuoteItemInput } from './manual'
 export function parseManualQuoteForm(formData: FormData): ManualQuoteInput {
   const read = (key: string) => {
     const v = formData.get(key)
-    return typeof v === 'string' ? v : ''
+    return typeof v === 'string' ? normalizeNewlines(v) : ''
   }
-  const column = (key: string) => formData.getAll(key).map((v) => (typeof v === 'string' ? v : ''))
+  const column = (key: string) => formData.getAll(key).map((v) => (typeof v === 'string' ? normalizeNewlines(v) : ''))
 
   const descriptions = column('description')
   const specNotes = column('specNote')
@@ -65,9 +66,9 @@ export function parseQuoteEditForm(formData: FormData): QuoteEditInput {
   const optional = (key: string): string | undefined => {
     if (!formData.has(key)) return undefined
     const v = formData.get(key)
-    return typeof v === 'string' ? v : ''
+    return typeof v === 'string' ? normalizeNewlines(v) : ''
   }
-  const column = (key: string) => formData.getAll(key).map((v) => (typeof v === 'string' ? v : ''))
+  const column = (key: string) => formData.getAll(key).map((v) => (typeof v === 'string' ? normalizeNewlines(v) : ''))
 
   const itemIds = column('itemId')
   const descriptions = column('description')

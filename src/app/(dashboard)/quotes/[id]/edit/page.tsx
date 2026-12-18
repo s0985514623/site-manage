@@ -5,7 +5,7 @@ import { ManualQuoteForm, type QuoteFormEdit } from '@/components/manual-quote-f
 import { Card, PageHeader } from '@/components/ui'
 import { db } from '@/db'
 import { quoteItems, quotes } from '@/db/schema'
-import type { BillingCycle } from '@/lib/dates'
+import { plusDays, type BillingCycle } from '@/lib/dates'
 import { SERVICE_TYPE_LABEL } from '@/lib/labels'
 import type { TaxMode } from '@/lib/money'
 import { getSettings } from '@/lib/settings'
@@ -34,7 +34,7 @@ export default async function EditQuotePage({ params }: PageProps<'/quotes/[id]/
       site: { columns: { name: true } },
       project: { columns: { name: true } },
       items: {
-        orderBy: [asc(quoteItems.sortOrder)],
+        orderBy: [asc(quoteItems.sortOrder), asc(quoteItems.id)],
         with: {
           service: { columns: { identifier: true, type: true, expiresAt: true, billingCycle: true } },
         },
@@ -87,7 +87,8 @@ export default async function EditQuotePage({ params }: PageProps<'/quotes/[id]/
         item.serviceId && item.service
           ? {
               label: `${item.service.identifier}（${SERVICE_TYPE_LABEL[item.service.type]}）`,
-              expiresAt: item.service.expiresAt,
+              // 期間以這張單開立時的起日為準（服務頁之後改過到期日也不受影響），與服務層一致
+              expiresAt: item.periodStart ? plusDays(item.periodStart, -1) : item.service.expiresAt,
               billingCycle: item.service.billingCycle as BillingCycle,
             }
           : null,
@@ -122,7 +123,8 @@ export default async function EditQuotePage({ params }: PageProps<'/quotes/[id]/
               // 金額用這張單自己的稅率試算（服務層也用這個）
               taxRate: quote.taxRate,
               // 沒存條款（null）時 PDF 印設定頁的條款，表單照實際印出的內容帶入
-              terms: quote.terms ?? config.quoteTerms ?? '',
+              // 沒存條款（null）的單 PDF 印設定頁條款；表單留空就維持原狀，不把設定頁條款快照進來
+              terms: quote.terms ?? '',
             }}
             edit={edit}
           />

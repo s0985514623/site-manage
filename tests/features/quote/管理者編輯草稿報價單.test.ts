@@ -16,6 +16,7 @@ import {
   type QuoteEditItemInput,
 } from '@/server/quotes/edit'
 import { createManualQuote, type ManualQuoteInput, type ManualQuoteItemInput } from '@/server/quotes/manual'
+import { parseQuoteEditForm } from '@/server/quotes/manual-form'
 import { createRenewalQuote } from '@/server/quotes/renewal'
 
 import { fakeNet } from '../../fakes/network'
@@ -656,5 +657,117 @@ describe('管理者編輯草稿報價單', () => {
     expect(r.changed).toBe(false)
     expect(await 稽核紀錄('quote.updated')).toHaveLength(0)
     expect((await 報價單('261218'))?.updatedAt.getTime()).toBe(q.updatedAt.getTime())
+  })
+  /* ---------------- Code Review 補強 ---------------- */
+
+  it('已收款或已開發票的草稿不能編輯', async () => {
+    for (const [紀錄, patch] of [
+      ['收款', { paidOn: '2026-12-18', paidAmount: '6300.00' }],
+      ['發票', { invoicedOn: '2026-12-18' }],
+    ] as const) {
+      await 手動建立('小森咖啡', `顧問諮詢-${紀錄}`)
+      const quoteNo = 紀錄 === '收款' ? '261218' : '261218-2'
+      await db.update(quotes).set(patch).where(eq(quotes.quoteNo, quoteNo))
+      const r = await 編輯(quoteNo, { title: '改標題' })
+      expect(r.violationType).toBe('INVALID_QUOTE_STATUS')
+      expect((await 報價單(quoteNo))?.projectName).toBe(`顧問諮詢-${紀錄}`)
+    }
+  })
+
+  it('有寄出時間殘留的草稿不能編輯', async () => {
+    await 手動建立('小森咖啡', '顧問諮詢')
+    await db.update(quotes).set({ sentAt: new Date() }).where(eq(quotes.quoteNo, '261218'))
+    const r = await 編輯('261218', { title: '改標題' })
+    expect(r.violationType).toBe('INVALID_QUOTE_STATUS')
+  })
+
+  it('續約報價單換網站時操作失敗', async () => {
+    await 續約草稿('小森咖啡官網', [網域])
+    await 有網站('小森分店', '小森咖啡')
+    const r = await 編輯('261218', { siteId: await 網站id('小森分店') })
+    expect(r.violationType).toBe('INVALID_ARGUMENT')
+    expect((await 報價單('261218'))?.siteId).toBe(await 網站id('小森咖啡官網'))
+  })
+
+  it('續約報價單改掛專案時操作失敗', async () => {
+    await 續約草稿('小森咖啡官網', [網域])
+    const r = await 編輯('261218', { projectId: await 專案id('會員集點外掛') })
+    expect(r.violationType).toBe('INVALID_ARGUMENT')
+    expect((await 報價單('261218'))?.projectId).toBeNull()
+  })
+
+  it('開單後服務到期日被改過，改期數仍以這張單原本的起日推算', async () => {
+    await 續約草稿('小森咖啡官網', [網域])
+    await db.update(services).set({ expiresAt: '2027-03-01' }).where(eq(services.identifier, 'morimori.com.tw'))
+    const r = await 編輯('261218', { items: await 改一列('261218', 'morimori', { quantity: '2' }) })
+    expect(r.ok).toBe(true)
+    const [item] = await 明細('261218')
+    expect(item).toMatchObject({ periodStart: '2027-01-11', periodEnd: '2029-01-10' })
+    expect(item.specNote).toContain('2029')
+  })
+
+  it('加了自由明細後標記已續約只推進代管項目', async () => {
+    await 續約草稿('小森咖啡官網', [網域])
+    const items = [...(await 原明細('261218')), { description: 'SSL 憑證', quantity: '1', unit: '年', unitPrice: '800' }]
+    expect((await 編輯('261218', { items })).ok).toBe(true)
+    await db.update(quotes).set({ status: 'sent', sentAt: new Date() }).where(eq(quotes.quoteNo, '261218'))
+
+    const form = new FormData()
+    form.set('id', await 報價單id('261218'))
+    expect((await markQuoteRenewed({}, form)).ok).toBe(true)
+    expect((await 服務項目('morimori.com.tw'))?.expiresAt).toBe('2028-01-10')
+    const [log] = await 稽核紀錄('quote.renewed')
+    const advanced = (log.detail as { advanced: { identifier: string }[] }).advanced
+    expect(advanced.map((a) => a.identifier)).toEqual(['morimori.com.tw'])
+  })
+
+  it('原樣存檔續約報價單不算變更', async () => {
+    await 續約草稿('小森咖啡官網', [網域])
+    await 已推播LINE等待確認('261218')
+    // 排程產生的內容是 \n 換行（規格說明多行、條款多行）
+    const qid = await 報價單id('261218')
+    const [first] = await 明細('261218')
+    await db.update(quoteItems).set({ specNote: `空間 10GB\n每日備份\n${first.specNote}` }).where(eq(quoteItems.id, first.id))
+    await db.update(quotes).set({ terms: '匯款後開立發票\n逾期不受理' }).where(eq(quotes.id, qid))
+    const q = (await 報價單('261218'))!
+    const crlf = (v: string | null) => (v ?? '').replace(/\n/g, '\r\n')
+
+    // 模擬後台表單：續約單的客戶／網站／專案／幣別不送出；textarea 的換行由瀏覽器送成 CRLF
+    const form = new FormData()
+    form.set('id', q.id)
+    form.set('expectedUpdatedAt', quoteVersion(q.updatedAt))
+    form.set('title', q.projectName ?? '')
+    form.set('quoteNo', q.quoteNo)
+    form.set('issueDate', q.issueDate)
+    form.set('validUntil', q.validUntil)
+    form.set('taxMode', q.taxMode)
+    form.set('deliveryMethod', q.deliveryMethod ?? '')
+    form.set('paymentNote', crlf(q.paymentNote))
+    form.set('note', crlf(q.note))
+    form.set('terms', crlf(q.terms))
+    for (const i of await 明細('261218')) {
+      form.append('itemId', i.id)
+      form.append('description', i.description)
+      form.append('specNote', crlf(i.specNote))
+      form.append('quantity', i.quantity)
+      form.append('unit', i.unit)
+      form.append('unitPrice', i.unitPrice)
+      form.append('planId', '')
+    }
+    expect((await 明細('261218'))[0].specNote).toContain('\n')
+
+    const r = await updateQuote(q.id, parseQuoteEditForm(form), OWNER)
+    expect(r.ok).toBe(true)
+    expect(r.changed).toBe(false)
+    expect((await 報價單('261218'))?.status).toBe('pending_approval')
+    expect(await 稽核紀錄('quote.updated')).toHaveLength(0)
+
+    // 服務層本身也統一換行（MCP 送 CRLF 也一樣）
+    const r2 = await updateQuote(
+      q.id,
+      { items: (await 原明細('261218')).map((i) => ({ ...i, specNote: crlf(i.specNote ?? '') })) },
+      OWNER,
+    )
+    expect(r2.changed).toBe(false)
   })
 })

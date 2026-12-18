@@ -66,6 +66,23 @@ Feature: 管理者編輯草稿報價單
       When 管理者編輯報價單 "U-001"，標題改為 "改標題"
       Then 操作失敗，violation_type 為 "INVALID_QUOTE_STATUS"
 
+    Scenario Outline: 已收款或已開發票的草稿不能編輯
+      Given 管理者為客戶 "小森咖啡" 手動建立了報價單 "顧問諮詢"
+      And 報價單 "261218" 仍是草稿但已登記 <紀錄>
+      When 管理者編輯報價單 "261218"，標題改為 "改標題"
+      Then 操作失敗，violation_type 為 "INVALID_QUOTE_STATUS"
+
+      Examples:
+        | 紀錄 |
+        | 收款 |
+        | 發票 |
+
+    Example: 有寄出時間殘留的草稿不能編輯
+      Given 管理者為客戶 "小森咖啡" 手動建立了報價單 "顧問諮詢"
+      And 報價單 "261218" 仍是草稿但有寄出時間
+      When 管理者編輯報價單 "261218"，標題改為 "改標題"
+      Then 操作失敗，violation_type 為 "INVALID_QUOTE_STATUS"
+
     Example: 報價單不存在時操作失敗
       When 管理者編輯不存在的報價單
       Then 操作失敗，violation_type 為 "NOT_FOUND"
@@ -242,6 +259,17 @@ Feature: 管理者編輯草稿報價單
       When 管理者編輯報價單 "261218"，客戶改為 "青禾設計"
       Then 操作失敗，violation_type 為 "INVALID_ARGUMENT"
 
+    Example: 續約報價單換網站時操作失敗
+      Given 網站 "小森咖啡官網" 有一張續約草稿 "261218"，涵蓋網域 "morimori.com.tw"（2027-01-10 到期，年繳 1200）
+      And 客戶 "小森咖啡" 另有網站 "小森分店"
+      When 管理者編輯報價單 "261218"，網站改為 "小森分店"
+      Then 操作失敗，violation_type 為 "INVALID_ARGUMENT"
+
+    Example: 續約報價單改掛專案時操作失敗
+      Given 網站 "小森咖啡官網" 有一張續約草稿 "261218"，涵蓋網域 "morimori.com.tw"（2027-01-10 到期，年繳 1200）
+      When 管理者編輯報價單 "261218"，專案改為 "會員集點外掛"
+      Then 操作失敗，violation_type 為 "INVALID_ARGUMENT"
+
     Example: 續約報價單換幣別時操作失敗
       Given 網站 "小森咖啡官網" 有一張續約草稿 "261218"，涵蓋網域 "morimori.com.tw"（2027-01-10 到期，年繳 1200）
       When 管理者編輯報價單 "261218"，幣別改為 "USD"
@@ -273,6 +301,14 @@ Feature: 管理者編輯草稿報價單
         | description              | period_start | period_end | quantity | unit | unit_price | amount |
         | morimori.com.tw 網域續約 | 2027-01-11   | 2030-01-10 | 3        | 年   | 1200       | 3600   |
       And 報價單 "261218" 的 "morimori.com.tw" 規格說明應包含 "2030"
+
+    Example: 開單後服務到期日被改過，改期數仍以這張單原本的起日推算
+      Given 網站 "小森咖啡官網" 有一張續約草稿 "261218"，涵蓋網域 "morimori.com.tw"（2027-01-10 到期，年繳 1200）
+      And 服務項目 "morimori.com.tw" 的到期日被改為 "2027-03-01"
+      When 管理者編輯報價單 "261218"，"morimori.com.tw" 的數量改為 "2"
+      Then 報價單 "261218" 應有以下項目：
+        | description              | period_start | period_end |
+        | morimori.com.tw 網域續約 | 2027-01-11   | 2029-01-10 |
 
     Example: 改期數後標記已續約推進到新的迄日
       Given 網站 "小森咖啡官網" 有一張續約草稿 "261218"，涵蓋網域 "morimori.com.tw"（2027-01-10 到期，年繳 1200）
@@ -340,6 +376,14 @@ Feature: 管理者編輯草稿報價單
         | morimori.com.tw 網域續約 | 1        | 1200       | 1200   | morimori.com.tw |
         | SSL 憑證                 | 1        | 800        | 800    |                 |
 
+    Example: 加了自由明細後標記已續約只推進代管項目
+      Given 網站 "小森咖啡官網" 有一張續約草稿 "261218"，涵蓋網域 "morimori.com.tw"（2027-01-10 到期，年繳 1200）
+      And 管理者編輯報價單 "261218"，保留原明細並新增 "SSL 憑證" 1 年 800
+      And 報價單 "261218" 已寄出
+      When 管理者將報價單 "261218" 標記已續約
+      Then 服務項目 "morimori.com.tw" 的到期日應為 "2028-01-10"
+      And 稽核紀錄 "quote.renewed" 只推進 "morimori.com.tw"
+
   Rule: 後置（狀態）- 等你確認的報價單存檔後退回草稿、作廢 LINE 確認按鈕；不重推 LINE、不寄信
 
     Example: 等你確認的報價單編輯後退回草稿
@@ -397,6 +441,14 @@ Feature: 管理者編輯草稿報價單
         | hosting | 小森主機        | 2027-02-01 | 6000         |
       When 管理者編輯報價單 "261218"，移除 "小森主機" 那一列
       Then 應有稽核紀錄 "quote.updated"，內容的 released 為 "小森主機"
+
+    Example: 原樣存檔續約報價單不算變更
+      Given 網站 "小森咖啡官網" 有一張續約草稿 "261218"，涵蓋網域 "morimori.com.tw"（2027-01-10 到期，年繳 1200）
+      And 報價單 "261218" 已推播 LINE 等待確認
+      When 管理者從後台表單原樣存檔報價單 "261218"（瀏覽器送出的換行是 CRLF）
+      Then 操作成功，沒有變更
+      And 報價單 "261218" 的狀態應為 "pending_approval"
+      And 不應有稽核紀錄 "quote.updated"
 
     Example: 沒有任何變更時不寫稽核紀錄
       Given 管理者為客戶 "小森咖啡" 手動建立了報價單 "顧問諮詢"

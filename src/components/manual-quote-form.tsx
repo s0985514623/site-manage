@@ -484,7 +484,10 @@ export function ManualQuoteForm({
           <Field label="內部備註" hint="選填，只在後台看得到，不印在報價單上">
             <Textarea name="note" defaultValue={edit?.values.note} />
           </Field>
-          <Field label="條款" hint="預設為設定頁的報價條款；清空 = 不印條款">
+          <Field
+            label="條款"
+            hint={edit ? '留空 = 印設定頁的報價條款' : '預設為設定頁的報價條款；清空也會印設定頁的條款'}
+          >
             <Textarea name="terms" defaultValue={defaults.terms} />
           </Field>
         </section>

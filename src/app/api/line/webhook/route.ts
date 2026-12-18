@@ -175,20 +175,24 @@ async function handleEvent(event: WebhookEvent): Promise<void> {
   const quote = consumed.quote
 
   if (act === 'reject') {
-    const result = await cancelQuote(quote.id, actor)
+    // 只取消還在等你確認的單：token 消耗後報價單可能剛被編輯退回草稿，不能把改好的草稿作廢
+    const result = await cancelQuote(quote.id, actor, { fromStatuses: ['pending_approval'] })
     await reply(event.replyToken, [
       text(
         result.ok
           ? `已取消 ${result.quoteNo}，沒有寄出任何信件。\n` +
             '相關項目已放回待處理，下個週期會重新擬草稿。'
-          : `取消失敗：${result.error}`,
+          : result.reason === 'bad_state'
+            ? CONSUME_MESSAGE.bad_state
+            : `取消失敗：${result.error}`,
       ),
     ])
     return
   }
 
   /* ---------- 通過全部關卡，寄信 ---------- */
-  const result = await sendQuoteToClient(quote.id, actor)
+  // 只從等你確認寄出：token 消耗後、搶佔前報價單可能被編輯退回草稿，內容已不是 LINE 上看到的
+  const result = await sendQuoteToClient(quote.id, actor, { fromStatuses: ['pending_approval'] })
 
   if (result.ok) {
     await reply(event.replyToken, [
@@ -198,6 +202,9 @@ async function handleEvent(event: WebhookEvent): Promise<void> {
           `客戶回覆後，記得到後台標記結果：\n${env.APP_URL}/quotes/${quote.id}`,
       ),
     ])
+  } else if (result.violationType === 'INVALID_QUOTE_STATUS' || result.violationType === 'QUOTE_ALREADY_SENT') {
+    // 狀態已經變了（在後台寄出、取消或編輯過），什麼都不做
+    await reply(event.replyToken, [text(CONSUME_MESSAGE.bad_state)])
   } else {
     /**
      * 寄信失敗要把報價單退回草稿，否則它會卡在 pending_approval
@@ -205,11 +212,11 @@ async function handleEvent(event: WebhookEvent): Promise<void> {
      */
     const { db } = await import('@/db')
     const { quotes } = await import('@/db/schema')
-    const { eq } = await import('drizzle-orm')
+    const { and, eq } = await import('drizzle-orm')
     await db
       .update(quotes)
       .set({ status: 'draft', updatedAt: new Date() })
-      .where(eq(quotes.id, quote.id))
+      .where(and(eq(quotes.id, quote.id), eq(quotes.status, 'pending_approval')))
 
     await reply(event.replyToken, [
       text(

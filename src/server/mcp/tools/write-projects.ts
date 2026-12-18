@@ -2,7 +2,7 @@ import { eq } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { db } from '@/db'
-import { projectCategoryEnum, projectMilestones, projects, projectStatusEnum, quotes, taxModeEnum } from '@/db/schema'
+import { projectCategoryEnum, projectMilestones, projects, projectStatusEnum, quoteItems, quotes, taxModeEnum } from '@/db/schema'
 import { env } from '@/lib/env'
 import { addMilestone, toggleMilestoneDone, updateMilestone } from '@/server/projects/milestones'
 import {
@@ -342,13 +342,15 @@ const updateQuoteTool = defineTool({
     '改完仍是草稿：不推 LINE、不寄信，請管理者到後台確認後再寄出（MCP 不提供寄出）。' +
     '表頭是 patch：省略的欄位不動；siteId、projectId、deliveryMethod、paymentNote、note、terms 傳 null 清空，' +
     'title 傳 null 回到預設標題（專案／網站名稱）。' +
-    'items 有傳就是「整份新清單」（陣列順序即排序）：要保留的列帶 get_quote 回傳的明細 id（itemId），新列不帶，沒列出的列會被刪除。' +
+    'items 有傳就是「整份新清單」（陣列順序即排序）：要保留的列帶 get_quote 回傳的明細 id（itemId），新列不帶。' +
+    '防漏傳：傳 items 時 expectedUpdatedAt 必填；要刪除的既有列必須把明細 id 列在 removeItemIds，' +
+    '既有列沒出現在 items、也不在 removeItemIds 時整個呼叫失敗（INVALID_ARGUMENT），不會默默刪除。' +
     '續約報價單（明細含代管服務項目）不能換客戶、網站、專案、幣別，不能新增續約項目，續約項目的數量是 1～' +
     `${MAX_RENEWAL_PERIODS} 的整數期數且單位不能改；移除續約項目會把該服務放回待處理，且至少要留一個續約項目。` +
-    '改開立日不會自動重編單號。expectedUpdatedAt 選填：帶 get_quote 回傳的 updatedAt，報價單之後被改過就會失敗（QUOTE_MODIFIED）。',
+    '改開立日不會自動重編單號。expectedUpdatedAt：帶 get_quote 回傳的 updatedAt，報價單之後被改過就會失敗（QUOTE_MODIFIED）；只改表頭時選填、傳 items 時必填。',
   inputSchema: {
     quoteId: z.string().describe('報價單 id（UUID）'),
-    expectedUpdatedAt: z.string().optional().describe('樂觀鎖：get_quote 回傳的 updatedAt'),
+    expectedUpdatedAt: z.string().optional().describe('樂觀鎖：get_quote 回傳的 updatedAt；傳 items 時必填'),
     title: z.string().nullable().optional().describe('報價單標題；null = 回到預設（只掛客戶時不能清空）'),
     clientId: z.string().optional().describe('客戶 id；換客戶時網站／專案必須一併換成新客戶的（續約報價單不能改）'),
     siteId: z.string().nullable().optional().describe('網站 id（必須屬於客戶）；null = 不掛網站'),
@@ -366,6 +368,10 @@ const updateQuoteTool = defineTool({
     note: z.string().nullable().optional().describe('內部備註（PDF 不印）；null = 清空'),
     terms: z.string().nullable().optional().describe('條款（PDF 備註欄）；null = 清空'),
     items: z.array(quoteEditItem).optional().describe('整份新的明細清單（至少一項）；省略 = 明細不動'),
+    removeItemIds: z
+      .array(z.string())
+      .optional()
+      .describe('要刪除的既有明細 id（get_quote 回傳的明細 id）；只能和 items 一起傳，既有列要嘛出現在 items、要嘛列在這裡'),
   },
   handler: async (args, ctx) => {
     const quoteId = requireUuid(args.quoteId, '找不到這張報價單')
@@ -398,6 +404,11 @@ const updateQuoteTool = defineTool({
     }
     input.expectedUpdatedAt = args.expectedUpdatedAt
 
+    if (args.removeItemIds && !args.items) {
+      throw new ToolError('removeItemIds 只能和 items 一起傳', 'INVALID_ARGUMENT')
+    }
+    const removeIds = (args.removeItemIds ?? []).map((id) => requireUuid(id, '找不到這列報價明細'))
+
     // 服務層也會擋；這裡先擋掉上傳的 PDF 報價單，訊息講清楚（owner Q5：MCP 不能改、也不能換檔）
     const current = await db.query.quotes.findFirst({
       where: eq(quotes.id, quoteId),
@@ -406,6 +417,33 @@ const updateQuoteTool = defineTool({
     if (!current) throw new ToolError('找不到這張報價單', 'NOT_FOUND')
     if (current.source === 'uploaded') {
       throw new ToolError('上傳的 PDF 報價單不能修改；內容有誤請管理者到後台刪除後重新上傳', 'INVALID_QUOTE_STATUS')
+    }
+
+    /**
+     * 防漏傳（items 是整份取代）：AI 常只傳要改的那一列，其餘的列就會被刪掉、續約服務被放回待處理。
+     * 所以傳 items 時必須帶 expectedUpdatedAt（證明剛讀過 get_quote），而且每一個既有列都要明確交代：
+     * 出現在 items（保留）或列在 removeItemIds（刪除）。版本檢查在服務層交易內，這裡讀的明細清單不會過期。
+     */
+    if (args.items) {
+      if (!args.expectedUpdatedAt) {
+        throw new ToolError('傳 items 時必須帶 expectedUpdatedAt（先用 get_quote 讀最新內容）', 'INVALID_ARGUMENT')
+      }
+      const existingIds = (
+        await db.select({ id: quoteItems.id }).from(quoteItems).where(eq(quoteItems.quoteId, quoteId))
+      ).map((r) => r.id)
+      const kept = new Set(args.items.map((i) => i.itemId?.trim()).filter(Boolean))
+      const removing = new Set(removeIds)
+      for (const id of removing) {
+        if (!existingIds.includes(id)) throw new ToolError('找不到這列報價明細（不屬於這張報價單）', 'NOT_FOUND')
+        if (kept.has(id)) throw new ToolError('同一列明細不能同時保留又刪除', 'INVALID_ARGUMENT')
+      }
+      const missing = existingIds.filter((id) => !kept.has(id) && !removing.has(id))
+      if (missing.length > 0) {
+        throw new ToolError(
+          `有 ${missing.length} 列既有明細沒有出現在 items：要保留請帶 itemId，要刪除請列在 removeItemIds（${missing.join('、')}）`,
+          'INVALID_ARGUMENT',
+        )
+      }
     }
 
     const r = ensureOk(await updateQuote(quoteId, input, ctx.actor))
@@ -420,6 +458,7 @@ const updateQuoteTool = defineTool({
       changed: r.changed ?? true,
       revertedToDraft: reverted,
       releasedServices: r.releasedServices ?? [],
+      itemsRemoved: removeIds.length,
       adminUrl: adminUrl(`/quotes/${quoteId}`),
       message:
         r.changed === false

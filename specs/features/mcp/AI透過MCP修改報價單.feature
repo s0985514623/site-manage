@@ -6,7 +6,9 @@ Feature: AI 透過 MCP 修改報價單
   續約報價單鎖定客戶／網站／專案／幣別、續約明細數量為 1～10 的整數期數。
   稽核動作 quote.updated，操作者為 mcp:<權杖名稱>。不推 LINE、不寄信；MCP 不提供寄出。
   表頭欄位沒傳 = 維持原值；items 有傳就是整份新清單，既有的列帶 get_quote 回傳的明細 id（itemId），新列不帶。
-  expectedUpdatedAt 選填：帶了就做樂觀鎖檢查（get_quote 回傳的 updatedAt）。數量與單價用數字傳入。
+  防漏傳（AI 常只傳要改的那一列）：傳 items 時 expectedUpdatedAt 必填，要刪除的既有列必須列在 removeItemIds；
+  既有列沒出現在 items、也不在 removeItemIds 時整個呼叫失敗，不會默默刪除。
+  只改表頭時 expectedUpdatedAt 選填：帶了就做樂觀鎖檢查（get_quote 回傳的 updatedAt）。數量與單價用數字傳入。
 
   Background:
     Given 今天是 "2026-12-18"
@@ -41,6 +43,23 @@ Feature: AI 透過 MCP 修改報價單
       When AI 助理呼叫工具 "update_quote"，報價單 "261218"，明細 itemId 為 "abc"
       Then 工具呼叫失敗，原因為 NOT_FOUND
 
+  Rule: 前置（參數）- 防漏傳：傳 items 時必須帶 expectedUpdatedAt，既有列要嘛保留、要嘛列在 removeItemIds
+
+    Example: 傳 items 沒帶 expectedUpdatedAt 時失敗
+      When AI 助理呼叫工具 "update_quote"，報價單 "261218"，明細保留 "顧問諮詢" 並新增 "交通費" 1 式 500，沒帶 expectedUpdatedAt
+      Then 工具呼叫失敗，原因為 INVALID_ARGUMENT
+      And 報價單 "261218" 的明細不變
+
+    Example: 漏傳既有列又沒列在 removeItemIds 時失敗
+      When AI 助理呼叫工具 "update_quote"，報價單 "261218"，帶上 updatedAt，明細只有新的一列 "網站健檢" 1 次 2000
+      Then 工具呼叫失敗，原因為 INVALID_ARGUMENT
+      And 報價單 "261218" 的明細不變
+
+    Example: 用 removeItemIds 明確刪除既有列
+      When AI 助理呼叫工具 "update_quote"，報價單 "261218"，帶上 updatedAt，明細只有新的一列 "網站健檢" 1 次 2000，removeItemIds 為 "顧問諮詢" 那一列
+      Then 工具呼叫成功，回應的 itemsRemoved 為 1
+      And 報價單 "261218" 的明細只有 "網站健檢"
+
   Rule: 前置（狀態）- 已寄出的報價單與上傳的報價單不能修改
 
     Example: 已寄出的報價單不能修改
@@ -74,7 +93,7 @@ Feature: AI 透過 MCP 修改報價單
         | 年度顧問     | 2027-01-15  |
 
     Example: AI 用明細 id 改單價並新增一列
-      When AI 助理呼叫工具 "update_quote"，報價單 "261218"，明細為：
+      When AI 助理呼叫工具 "update_quote"，報價單 "261218"，帶上 updatedAt，明細為：
         | keep     | description | quantity | unit | unitPrice |
         | 顧問諮詢 | 顧問諮詢    | 2        | 小時 | 3500      |
         |          | 交通費      | 1        | 式   | 500       |
