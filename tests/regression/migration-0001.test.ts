@@ -39,8 +39,14 @@ function migrationsUpTo(n: number): string {
 const tmpDirs: string[] = []
 afterAll(() => tmpDirs.forEach((d) => rmSync(d, { recursive: true, force: true })))
 
+/**
+ * 逾時放寬到 60 秒：DROP DATABASE 會先把整個 cluster 的髒頁刷到磁碟。
+ * 跑在整套測試之後（大量寫入），Docker Desktop 上光這一步就量到 11 秒以上，加上兩輪 migration 會超過預設 20 秒。
+ */
+const SLOW_DB_TIMEOUT = 60_000
+
 describe('migration 0001', () => {
-  it('既有設定升級後維持 LINE 確認後自動寄；新安裝預設手動寄', async () => {
+  it('既有設定升級後維持 LINE 確認後自動寄；新安裝預設手動寄', { timeout: SLOW_DB_TIMEOUT }, async () => {
     await freshDatabase()
     const sql = postgres(url, { max: 1, onnotice: () => {} })
     try {
