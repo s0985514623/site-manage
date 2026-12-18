@@ -12,7 +12,9 @@ import {
   updateProjectStatus,
   type ProjectInput,
 } from '@/server/projects/projects'
+import { updateQuote, type QuoteEditInput } from '@/server/quotes/edit'
 import { createManualQuote } from '@/server/quotes/manual'
+import { MAX_RENEWAL_PERIODS } from '@/server/quotes/renewal'
 import { addUpdate, MAX_UPDATE_BODY } from '@/server/updates'
 import { defineTool, type AnyToolDef } from '../registry'
 import { ensureOk, ToolError } from '../result'
@@ -319,6 +321,116 @@ const createQuoteTool = defineTool({
   },
 })
 
+/* ----------------------------- 修改報價 ----------------------------- */
+
+const quoteEditItem = z.strictObject({
+  itemId: z.string().optional().describe('既有明細的 id（get_quote 回傳的明細 id）；新增的列不要帶'),
+  description: z.string().optional().describe('項目說明；新列有選方案範本且留空時帶範本名稱'),
+  specNote: z.string().optional().describe('規格說明（可多行）'),
+  quantity: z.number().positive().describe(`數量；續約項目為續約期數（1～${MAX_RENEWAL_PERIODS} 的整數）`),
+  unit: z.string().optional().describe('單位；既有列留空 = 維持原值、新列預設「式」；續約項目不能改'),
+  unitPrice: z.number().min(0).optional().describe('單價；新列有選方案範本且留空時帶範本價格'),
+  planId: z.string().optional().describe('方案範本 id（只對新列有效，list_reference_data 查）'),
+})
+
+const updateQuoteTool = defineTool({
+  name: 'update_quote',
+  access: 'write',
+  description:
+    '修改還沒寄出的報價單（規則與後台編輯相同）。只有草稿（draft）與等你確認（pending_approval）可以改；' +
+    '等你確認的報價單改完會退回草稿，LINE 上的確認按鈕失效。已寄出之後、以及上傳的 PDF 報價單都不能改。' +
+    '改完仍是草稿：不推 LINE、不寄信，請管理者到後台確認後再寄出（MCP 不提供寄出）。' +
+    '表頭是 patch：省略的欄位不動；siteId、projectId、deliveryMethod、paymentNote、note、terms 傳 null 清空，' +
+    'title 傳 null 回到預設標題（專案／網站名稱）。' +
+    'items 有傳就是「整份新清單」（陣列順序即排序）：要保留的列帶 get_quote 回傳的明細 id（itemId），新列不帶，沒列出的列會被刪除。' +
+    '續約報價單（明細含代管服務項目）不能換客戶、網站、專案、幣別，不能新增續約項目，續約項目的數量是 1～' +
+    `${MAX_RENEWAL_PERIODS} 的整數期數且單位不能改；移除續約項目會把該服務放回待處理，且至少要留一個續約項目。` +
+    '改開立日不會自動重編單號。expectedUpdatedAt 選填：帶 get_quote 回傳的 updatedAt，報價單之後被改過就會失敗（QUOTE_MODIFIED）。',
+  inputSchema: {
+    quoteId: z.string().describe('報價單 id（UUID）'),
+    expectedUpdatedAt: z.string().optional().describe('樂觀鎖：get_quote 回傳的 updatedAt'),
+    title: z.string().nullable().optional().describe('報價單標題；null = 回到預設（只掛客戶時不能清空）'),
+    clientId: z.string().optional().describe('客戶 id；換客戶時網站／專案必須一併換成新客戶的（續約報價單不能改）'),
+    siteId: z.string().nullable().optional().describe('網站 id（必須屬於客戶）；null = 不掛網站'),
+    projectId: z.string().nullable().optional().describe('專案 id（必須屬於客戶，網站跟著專案）；null = 不掛專案'),
+    quoteNo: z.string().optional().describe('單號（英數字、底線、減號，最多 40 字），不能和別張報價單重複'),
+    issueDate: date('開立日').optional(),
+    validUntil: date('有效期限（不可早於開立日）').optional(),
+    currency: z.string().optional().describe('三碼幣別（續約報價單不能改）'),
+    taxMode: z
+      .enum(taxModeEnum.enumValues)
+      .optional()
+      .describe('exclusive = 未稅另加營業稅、inclusive = 含稅、none = 免稅；稅率沿用這張報價單的稅率'),
+    deliveryMethod: z.string().nullable().optional().describe('交付方式；null = 清空'),
+    paymentNote: z.string().nullable().optional().describe('匯款期限說明；null = 清空'),
+    note: z.string().nullable().optional().describe('內部備註（PDF 不印）；null = 清空'),
+    terms: z.string().nullable().optional().describe('條款（PDF 備註欄）；null = 清空'),
+    items: z.array(quoteEditItem).optional().describe('整份新的明細清單（至少一項）；省略 = 明細不動'),
+  },
+  handler: async (args, ctx) => {
+    const quoteId = requireUuid(args.quoteId, '找不到這張報價單')
+    const input: QuoteEditInput = {
+      title: patchValue(args.title),
+      clientId: args.clientId,
+      siteId: patchValue(args.siteId),
+      projectId: patchValue(args.projectId),
+      quoteNo: args.quoteNo,
+      issueDate: args.issueDate,
+      validUntil: args.validUntil,
+      currency: args.currency,
+      taxMode: args.taxMode,
+      deliveryMethod: patchValue(args.deliveryMethod),
+      paymentNote: patchValue(args.paymentNote),
+      note: patchValue(args.note),
+      terms: patchValue(args.terms),
+      items: args.items?.map((i) => ({
+        itemId: i.itemId,
+        description: i.description ?? '',
+        specNote: i.specNote,
+        quantity: patchValue(i.quantity) ?? '',
+        unit: i.unit,
+        unitPrice: patchValue(i.unitPrice) ?? '',
+        planId: i.planId,
+      })),
+    }
+    if (Object.values(input).every((v) => v === undefined)) {
+      throw new ToolError('沒有要更新的欄位', 'INVALID_ARGUMENT')
+    }
+    input.expectedUpdatedAt = args.expectedUpdatedAt
+
+    // 服務層也會擋；這裡先擋掉上傳的 PDF 報價單，訊息講清楚（owner Q5：MCP 不能改、也不能換檔）
+    const current = await db.query.quotes.findFirst({
+      where: eq(quotes.id, quoteId),
+      columns: { id: true, source: true },
+    })
+    if (!current) throw new ToolError('找不到這張報價單', 'NOT_FOUND')
+    if (current.source === 'uploaded') {
+      throw new ToolError('上傳的 PDF 報價單不能修改；內容有誤請管理者到後台刪除後重新上傳', 'INVALID_QUOTE_STATUS')
+    }
+
+    const r = ensureOk(await updateQuote(quoteId, input, ctx.actor))
+    const reverted = r.revertedToDraft ?? false
+    return {
+      quoteId,
+      quoteNo: r.quoteNo,
+      status: r.status,
+      total: r.total,
+      currency: r.currency,
+      updatedAt: r.updatedAt,
+      changed: r.changed ?? true,
+      revertedToDraft: reverted,
+      releasedServices: r.releasedServices ?? [],
+      adminUrl: adminUrl(`/quotes/${quoteId}`),
+      message:
+        r.changed === false
+          ? '送出的內容和目前相同，報價單沒有變更。'
+          : reverted
+            ? '報價單已更新並退回草稿（LINE 上的確認按鈕已失效），尚未寄出；請管理者到後台確認後再寄出。'
+            : '報價單已更新，仍是草稿、尚未寄出；請管理者到後台確認後再寄出。',
+    }
+  },
+})
+
 export const writeProjectTools: AnyToolDef[] = [
   createProjectTool,
   updateProjectTool,
@@ -326,4 +438,5 @@ export const writeProjectTools: AnyToolDef[] = [
   updateMilestoneTool,
   addUpdateTool,
   createQuoteTool,
+  updateQuoteTool,
 ]

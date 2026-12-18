@@ -368,7 +368,7 @@ describe('MCP 權杖與驗證', () => {
     expect(() => createMcpServer(ctx, [bad])).toThrow('v1 不開放刪除工具')
   })
 
-  it('整合後工具清單：17 支讀取（16 支線 R ＋ whoami）、12 支寫入', async () => {
+  it('整合後工具清單：17 支讀取（16 支線 R ＋ whoami）、13 支寫入，共 30 支', async () => {
     const rw = 工具名稱(await 列出MCP工具(await 管理者已產生API權杖('RW', 'read_write'))).sort()
     const ro = 工具名稱(await 列出MCP工具(await 管理者已產生API權杖('RO', 'read'))).sort()
     const writes = rw.filter((n) => !ro.includes(n))
@@ -381,8 +381,10 @@ describe('MCP 權杖與驗證', () => {
     expect(writes).toEqual([
       'add_milestone', 'add_update', 'create_client', 'create_contact', 'create_project',
       'create_quote', 'create_site', 'update_client', 'update_contact', 'update_milestone',
-      'update_project', 'update_site',
+      'update_project', 'update_quote', 'update_site',
     ])
+    expect(rw).toHaveLength(30)
+    expect(writes).toHaveLength(13)
     expect(rw.filter((n) => n.startsWith('delete_'))).toEqual([])
   })
 
