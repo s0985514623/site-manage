@@ -62,7 +62,8 @@ const installmentSchema = z.object({
     .min(1, '請填寫每一期的名稱')
     .max(INSTALLMENT_LABEL_MAX, `每一期的名稱最多 ${INSTALLMENT_LABEL_MAX} 字`),
   percent: z.preprocess(
-    (v) => (typeof v === 'string' ? (v.trim() === '' ? Number.NaN : Number(v)) : v),
+    // 字串（後台表單）只收純數字：50.0、1e1、0x32 這類 Number() 轉得過的寫法一律拒絕
+    (v) => (typeof v === 'string' ? (/^\d+$/.test(v.trim()) ? Number(v.trim()) : Number.NaN) : v),
     z
       .number({ message: '每一期的百分比必須是 1～99 的整數' })
       .int('每一期的百分比必須是 1～99 的整數')

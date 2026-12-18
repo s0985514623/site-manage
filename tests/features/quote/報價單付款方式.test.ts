@@ -2,9 +2,10 @@ import { and, eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import { db } from '@/db'
-import { activityLogs, quotes } from '@/db/schema'
+import { activityLogs, approvals, quotes } from '@/db/schema'
+import { createApproval } from '@/lib/approvals'
 import { renderQuotePdf } from '@/lib/pdf/render'
-import { paymentLines, type PaymentInstallment } from '@/lib/payment-schedule'
+import { installmentAmounts, paymentLines, type PaymentInstallment } from '@/lib/payment-schedule'
 import { updateSettings } from '@/lib/settings'
 import { updateQuote, type QuoteEditInput } from '@/server/quotes/edit'
 import { createManualQuote, type ManualQuoteInput } from '@/server/quotes/manual'
@@ -124,6 +125,10 @@ describe('報價單付款方式', () => {
       ['名稱空白', ':50,尾款:50'],
       ['百分比不是整數', '頭款:50.5,尾款:49.5'],
       ['百分比為 0', '頭款:0,尾款:100'],
+      ['百分比寫成小數', '頭款:50.0,尾款:50'],
+      ['百分比寫成指數', '頭款:1e1,尾款:90'],
+      ['百分比寫成十六進位', '頭款:0x32,尾款:50'],
+      ['名稱超過 20 字', '一二三四五六七八九十一二三四五六七八九十一:50,尾款:50'],
       ['超過 6 期', '一:10,二:10,三:10,四:10,五:10,六:10,七:40'],
     ])('分期不合法時操作失敗：%s', async (_case, schedule) => {
       const r = await 建立('官網改版', '30000', { paymentSchedule: 期別(schedule) })
@@ -188,6 +193,20 @@ describe('報價單付款方式', () => {
     })
   })
 
+  it('等你確認的報價單只改付款方式也會退回草稿', async () => {
+    const created = await 已建立('官網改版', '30000')
+    await db.update(quotes).set({ status: 'pending_approval', linePushedAt: new Date() }).where(eq(quotes.id, created.quoteId!))
+    await createApproval(created.quoteId!)
+
+    const r = await 編輯('261218', { paymentSchedule: 頭尾各半 })
+    expect(r.ok).toBe(true)
+    expect(r.revertedToDraft).toBe(true)
+    expect(await 報價單('261218')).toMatchObject({ status: 'draft', linePushedAt: null, paymentSchedule: 頭尾各半 })
+    const rows = await db.select().from(approvals).where(eq(approvals.quoteId, created.quoteId!))
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows.every((a) => a.usedAt !== null)).toBe(true)
+  })
+
   describe('Rule: 已寄出的報價單不能改付款方式', () => {
     it('已寄出的報價單不能改付款方式', async () => {
       await 有報價單({ quote_no: 'Q-001', client: '艾連盟', status: 'sent', valid_until: '2027-01-01', total: '30000' })
@@ -237,7 +256,7 @@ describe('報價單付款方式', () => {
     })
   })
 
-  describe('Rule: PDF 分期金額四捨五入到整數，最後一期吃尾差', () => {
+  describe('Rule: PDF 分期金額取整數元，尾差依最大餘數法分配，加總等於總額且每期不為負', () => {
     const 印出 = (total: string, schedule: string, currency = 'TWD') =>
       paymentLines(
         total,
@@ -255,6 +274,20 @@ describe('報價單付款方式', () => {
 
     it('四捨五入後最後一期補足差額', () => {
       expect(印出('10001', '頭款:50,尾款:50')).toEqual(['頭款 50%　5,001', '尾款 50%　5,000'])
+    })
+
+    it('總額極小時每期都不為負', () => {
+      expect(印出('3', '一:17,二:17,三:17,四:17,五:17,六:15')).toEqual([
+        '一 17%　1',
+        '二 17%　1',
+        '三 17%　1',
+        '四 17%　0',
+        '五 17%　0',
+        '六 15%　0',
+      ])
+      const amounts = installmentAmounts('3', 期別('一:17,二:17,三:17,四:17,五:17,六:15')!.map((i) => ({ label: i.label, percent: Number(i.percent) })))
+      expect(amounts.every((a) => Number(a) >= 0)).toBe(true)
+      expect(amounts.reduce((sum, a) => sum + Number(a), 0)).toBe(3)
     })
 
     it('非台幣仍印幣別與兩位小數', () => {

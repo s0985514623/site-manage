@@ -422,7 +422,7 @@ export function ManualQuoteForm({
                 </span>
               </div>
               <p className="text-xs text-muted">
-                每期金額 = 總額 × 百分比，四捨五入到整數，最後一期吃尾差。只印在報價單上；登記收款仍是整張一次。
+                每期金額 = 總額 × 百分比取整數元，尾差依最大餘數法分配，加總等於總額。只印在報價單上；登記收款仍是整張一次。
               </p>
             </div>
           )}

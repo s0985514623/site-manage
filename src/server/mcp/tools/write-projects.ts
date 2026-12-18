@@ -260,7 +260,7 @@ const installment = z.strictObject({
 const paymentScheduleDescription =
   `付款方式。省略或 null = 一次付清；陣列 = 分期（${MIN_INSTALLMENTS}～${MAX_INSTALLMENTS} 期，百分比為整數、合計 100），` +
   '例如 [{"label":"頭款","percent":50},{"label":"尾款","percent":50}]。' +
-  'PDF 每期印「名稱 百分比%　金額」，金額 = 總額 × 百分比四捨五入到整數，最後一期吃尾差。' +
+  'PDF 每期印「名稱 百分比%　金額」，金額 = 總額 × 百分比取整數元，尾差依最大餘數法分配（加總等於總額、每期不為負）。' +
   '只印在報價單上，不做分期收款追蹤：登記收款仍是整張一次。'
 
 const createQuoteTool = defineTool({

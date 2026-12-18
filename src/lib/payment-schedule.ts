@@ -30,18 +30,32 @@ export const DEFAULT_INSTALLMENTS: readonly PaymentInstallment[] = [
 ]
 
 /**
- * 各期金額（字串，兩位小數）。每期 = 總額 × 百分比，四捨五入到整數元；
- * 最後一期 = 總額減前面各期（吃尾差），所以加總一定等於總額。
+ * 各期金額（字串，兩位小數），用最大餘數法分配到整數元：
+ * 1. 每期先取「總額整數元 × 百分比」的整數部分；
+ * 2. 剩下的元依小數部分由大到小各補 1 元（同樣大時前面的期先補）；
+ * 3. 總額不足 1 元的零頭（非台幣的分）加在最後一期。
+ * 加總一定等於總額，而且每期都不會是負數（總額很小時，部分期別可能是 0）。
+ * 一般情況下等於「四捨五入到整數、最後一期吃尾差」，例如 10001 → 5001／5000。
  */
 export function installmentAmounts(total: string, schedule: readonly PaymentInstallment[]): string[] {
-  const totalCents = toCents(total)
-  let used = 0
-  return schedule.map((inst, index) => {
-    if (index === schedule.length - 1) return fromCents(totalCents - used)
-    const cents = Math.round((totalCents * inst.percent) / 100 / 100) * 100
-    used += cents
-    return fromCents(cents)
+  const totalCents = Math.max(0, toCents(total))
+  const units = Math.floor(totalCents / 100)
+  const leftoverCents = totalCents - units * 100
+
+  const shares = schedule.map((inst, index) => {
+    const exact = (units * inst.percent) / 100
+    const base = Math.floor(exact)
+    return { index, base, fraction: exact - base }
   })
+  let remaining = units - shares.reduce((sum, s) => sum + s.base, 0)
+  const byFraction = [...shares].sort((a, b) => b.fraction - a.fraction || a.index - b.index)
+  for (const share of byFraction) {
+    if (remaining <= 0) break
+    share.base += 1
+    remaining -= 1
+  }
+
+  return shares.map((s, i) => fromCents(s.base * 100 + (i === shares.length - 1 ? leftoverCents : 0)))
 }
 
 /**
