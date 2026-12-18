@@ -574,6 +574,25 @@ describe('AI 透過 MCP 查詢資料', () => {
 
   /* ---------------- 稽核 ---------------- */
 
+  it('稽核紀錄的細節只回傳白名單欄位', async () => {
+    await db.delete(activityLogs)
+    await logActivity(OWNER, 'gcal.authorized', 'settings', null, { calendarId: 'secret-cal@group.calendar.google.com' })
+    await logActivity(OWNER, 'gcal.authorize_failed', 'settings', null, { error: 'invalid_grant: token at 10.0.0.5' })
+    await logActivity(OWNER, 'quote.send_failed', 'quote', null, { reason: 'SMTP 535 auth failed for key re_live_x' })
+    await logActivity(OWNER, 'client.created', 'client', null, { name: '小森咖啡', secret: 'should-not-pass', nested: { a: 1 } })
+
+    const r = await 呼叫工具('list_activity', {})
+    expect(r.isError).toBe(false)
+    for (const leaked of ['secret-cal@', 'invalid_grant', '10.0.0.5', 'SMTP 535', 're_live_x', 'should-not-pass']) {
+      expect(r.raw.includes(leaked), leaked).toBe(false)
+    }
+    const page = JSON.parse(r.text) as PageOf<{ action: string; detail: unknown }>
+    const byAction = Object.fromEntries(page.items.map((i) => [i.action, i.detail]))
+    expect(byAction['client.created']).toEqual({ name: '小森咖啡' })
+    expect(byAction['gcal.authorized']).toBeNull()
+    expect(byAction['quote.send_failed']).toBeNull()
+  })
+
   it('讀取工具記錄回傳筆數', async () => {
     await 查詢('list_clients')
     const logs = await db.select().from(activityLogs)

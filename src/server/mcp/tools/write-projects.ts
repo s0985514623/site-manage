@@ -95,16 +95,16 @@ const updateProjectTool = defineTool({
   name: 'update_project',
   access: 'write',
   description:
-    '更新專案（patch：省略的欄位不動、傳 null 清空、給值則設定），也可以同時改狀態。' +
+    '更新專案（patch：省略的欄位不動、傳 null 清空、給值則設定），也可以同時改狀態。不能改專案所屬客戶（請到後台）。' +
     '欄位驗證同新增專案；欄位驗證失敗時狀態也不會變更。' +
     '「新網站」專案改成已完成且尚未轉維運時回 handoverRequired: true——轉維運（服務項目到期日與價格）' +
     '要請管理者到後台專案頁填寫，MCP 不提供轉維運。',
   inputSchema: {
     projectId: z.string().describe('專案 id（UUID）'),
     name: z.string().optional().describe('專案名稱'),
-    clientId: z.string().optional().describe('客戶 id'),
+    // 沒有 clientId：owner 決定 MCP 不能改專案所屬客戶（P1），要換客戶請到後台。
     category: z.enum(categories).optional().describe(CATEGORY_HELP),
-    siteId: z.string().nullable().optional().describe('網站 id；null = 不綁網站'),
+    siteId: z.string().nullable().optional().describe('網站 id（必須屬於專案的客戶）；null = 不綁網站'),
     startDate: date('開始日').nullable().optional(),
     dueDate: date('截止日').nullable().optional(),
     description: z.string().nullable().optional().describe('專案說明；null = 清空'),
@@ -115,7 +115,6 @@ const updateProjectTool = defineTool({
     const projectId = requireUuid(args.projectId, '找不到這個專案')
     const patch: Partial<ProjectInput> = {
       name: args.name,
-      clientId: args.clientId,
       category: args.category,
       siteId: patchValue(args.siteId),
       startDate: patchValue(args.startDate),

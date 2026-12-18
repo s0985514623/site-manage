@@ -28,16 +28,40 @@ export function methodNotAllowed(): Response {
   return jsonRpcError(405, -32000, 'Method not allowed.', { Allow: 'POST' })
 }
 
+function tooLarge(): Response {
+  return jsonRpcError(413, -32000, 'Request body too large.')
+}
+
+/**
+ * 邊讀邊累計位元組，超過上限立即中止讀取並回 null。
+ * Content-Length 可以謊報或不帶（chunked），所以不能只看 header，也不能先整包讀完再量。
+ */
+export async function readBodyWithLimit(request: Request, limit: number): Promise<string | null> {
+  if (!request.body) return ''
+  const reader = request.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    total += value.byteLength
+    if (total > limit) {
+      await reader.cancel().catch(() => {})
+      return null
+    }
+    chunks.push(value)
+  }
+  return Buffer.concat(chunks).toString('utf8')
+}
+
 export async function handleMcpPost(request: Request, tools?: readonly AnyToolDef[]): Promise<Response> {
   const token = await verifyApiToken(bearerToken(request))
   if (!token) return jsonRpcError(401, -32001, 'Unauthorized')
 
   const length = Number(request.headers.get('content-length') ?? 0)
-  if (length > MAX_BODY_BYTES) return jsonRpcError(413, -32000, 'Request body too large.')
-  const body = await request.text()
-  if (Buffer.byteLength(body) > MAX_BODY_BYTES) {
-    return jsonRpcError(413, -32000, 'Request body too large.')
-  }
+  if (length > MAX_BODY_BYTES) return tooLarge()
+  const body = await readBodyWithLimit(request, MAX_BODY_BYTES)
+  if (body === null) return tooLarge()
   let parsed: unknown
   try {
     parsed = JSON.parse(body)

@@ -102,7 +102,15 @@
   - 讀取（線 R，`tools/read-*.ts`）：`search`、`list_clients`、`get_client`、`list_contacts`、`list_sites`、`get_site`、`list_services`、`list_projects`、`get_project`、`list_milestones`、`list_updates`、`list_quotes`、`get_quote`、`get_invoice_period`、`list_reference_data`、`list_activity`；加上地基的 `whoami`。回傳都經過 `src/server/mcp/dto.ts` 白名單；「所有讀取工具不回傳敏感欄位」測試對照全部 access = read 的工具（含 `whoami`），新增讀取工具沒補參數會失敗。
   - 寫入 W1（`tools/write-clients-sites.ts`）：`create_client`、`update_client`、`create_contact`、`update_contact`、`create_site`、`update_site`。
   - 寫入 W2（`tools/write-projects.ts`）：`create_project`、`update_project`、`add_milestone`、`update_milestone`、`add_update`、`create_quote`。
-  - **與原計畫的差異**：W1 的 `save_contact` 拆成 `create_contact`／`update_contact`（服務層 `src/server/clients.ts` 新增 `createContact`／`updateContact`，`saveContact` 改回傳 id）；W2 的 `set_project_status` 併入 `update_project`（傳 `status`，new_site 改完成時回 `handoverRequired`），`toggle_milestone` 併入 `update_milestone`（傳 `done`）。讀取多了 `list_contacts`、`list_milestones`。
+  - **與原計畫的差異**：W1 的 `save_contact` 拆成 `create_contact`／`update_contact`（服務層 `src/server/clients.ts` 新增 `createContact`／`updateContact`，`saveContact` 改回傳 id）；W2 的 `set_project_status` 併入 `update_project`（不能改客戶，見下方 P1；傳 `status`，new_site 改完成時回 `handoverRequired`），`toggle_milestone` 併入 `update_milestone`（傳 `done`）。讀取多了 `list_contacts`、`list_milestones`。
+- **Code Review 後補強（2026-12-18）**：
+  - 權杖名稱不可和任何既有權杖（含已撤銷）重複：稽核 actor 是 `mcp:<名稱>`，重名就追不到是哪一支。
+  - body 上限改成邊讀邊累計，超過 256KB 立即中止回 413（Content-Length 謊報或 chunked 都擋得住）。
+  - `list_activity` 的 `detail` 只回白名單欄位、值只收字串／數字／布林（或其陣列）；`gcal.*` 整筆不回（日曆 ID）、`error`／`errors` 不回、`quote.send_failed` 的 `reason` 不回。新記的 detail 欄位要加進 `dto.ts` 的 `ACTIVITY_DETAIL_KEYS` 才會回給 AI。
+  - id 統一：registry 在執行工具前檢查 `ID_LABEL` 列的 id 參數（含巢狀 `items[].planId`），不是 UUID 一律回「找不到這個…（NOT_FOUND）」，所有工具一致。
+  - 工具參數一律 strict：多傳沒定義的參數（打錯字、或刻意不開放的欄位）直接參數錯誤，不默默忽略。
+  - **owner 決定（P1）：MCP 不能改專案所屬客戶**。`update_project` 沒有 `clientId` 參數，傳了就是參數錯誤；後台編輯專案照舊可以改客戶。
+  - 讀取失敗不記 `mcp.read`（L3）維持現狀，之後再評估。
 - 連線：`claude mcp add --transport http --scope user site-manager https://site-manager.ren-codes.com/api/mcp --header "Authorization: Bearer <權杖>"`；Orca bot 沿用 Claude Code 的 MCP。
 
 ### AI 連 Kinsta 網站（2026-12-01 追加）

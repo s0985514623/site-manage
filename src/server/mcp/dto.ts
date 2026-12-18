@@ -350,6 +350,40 @@ export type ActivityRow = {
   createdAt: Date
 }
 
+/**
+ * 稽核 detail 只回白名單欄位，值只收字串／數字／布林／null（或它們的陣列）。
+ * 刻意不收：gcal.* 整筆 detail（日曆 ID）、error／errors（原始錯誤文字）、寄信失敗的 reason。
+ * 之後誰在 logActivity 多記了新欄位，不加進這裡就不會經 MCP 回給 AI。
+ */
+const ACTIVITY_DETAIL_KEYS = new Set([
+  'advanced', 'alreadySent', 'apiToken', 'broken', 'bytes', 'checked', 'client', 'clientId',
+  'conflicts', 'count', 'created', 'cycle', 'days', 'down', 'enabled', 'endNo', 'expiresAt',
+  'failed', 'filename', 'from', 'identifier', 'images', 'invoiceNo', 'invoicedOn', 'kind', 'label',
+  'mode', 'name', 'noticeCount', 'ok', 'paidAmount', 'paidOn', 'periodStart', 'prefix', 'projectId',
+  'pushed', 'quoteNo', 'quoteTriggerDays', 'quoteWindowDays', 'reason', 'reauthRequired',
+  'recipients', 'recovered', 'removed', 'scope', 'secretChanged', 'siteId', 'sizeBytes', 'source',
+  'startNo', 'status', 'synced', 'to', 'tool', 'total', 'type', 'updateId', 'voidedOn',
+])
+
+type DetailValue = string | number | boolean | null | (string | number | boolean | null)[]
+
+function isPrimitive(v: unknown): v is string | number | boolean | null {
+  return v === null || ['string', 'number', 'boolean'].includes(typeof v)
+}
+
+export function safeActivityDetail(action: string, detail: unknown): Record<string, DetailValue> | null {
+  if (action.startsWith('gcal.')) return null
+  if (!detail || typeof detail !== 'object' || Array.isArray(detail)) return null
+  const out: Record<string, DetailValue> = {}
+  for (const [key, value] of Object.entries(detail)) {
+    if (!ACTIVITY_DETAIL_KEYS.has(key)) continue
+    if (key === 'reason' && action === 'quote.send_failed') continue
+    if (isPrimitive(value)) out[key] = value
+    else if (Array.isArray(value) && value.every(isPrimitive)) out[key] = value
+  }
+  return Object.keys(out).length ? out : null
+}
+
 export function toActivity(a: ActivityRow) {
   return {
     id: a.id,
@@ -357,7 +391,7 @@ export function toActivity(a: ActivityRow) {
     action: a.action,
     entityType: a.entityType,
     entityId: a.entityId,
-    detail: a.detail ?? null,
+    detail: safeActivityDetail(a.action, a.detail),
     createdAt: iso(a.createdAt),
   }
 }

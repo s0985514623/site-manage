@@ -45,6 +45,18 @@ export async function createApiToken(
   const parsed = createSchema.safeParse(input)
   if (!parsed.success) return formError(parsed.error)
 
+  /**
+   * 名稱不可和任何既有權杖（含已撤銷）相同：稽核的 actor 是 mcp:<名稱>，
+   * 重名就分不出是哪一支做的（外洩時要追「那一支做了什麼」）。
+   */
+  const existing = await db.query.apiTokens.findFirst({
+    where: eq(apiTokens.name, parsed.data.name),
+    columns: { id: true },
+  })
+  if (existing) {
+    return fail('INVALID_ARGUMENT', '已有同名權杖（含已撤銷的），請換一個名稱')
+  }
+
   const token = API_TOKEN_PREFIX + randomToken(32)
   const [row] = await db
     .insert(apiTokens)

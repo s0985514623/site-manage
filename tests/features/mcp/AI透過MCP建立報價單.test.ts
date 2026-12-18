@@ -9,7 +9,7 @@ import { handleMcpPost } from '@/server/mcp/handler'
 
 import { fakeNet } from '../../fakes/network'
 import { 今天是 } from '../../support/clock'
-import { 報價單, 有報價單, 有報價收件人, 有客戶, 有網站, 客戶id, 網站id, 系統設定為 } from '../../support/given'
+import { 報價單, 有專案, 有報價單, 有報價收件人, 有客戶, 有網站, 客戶id, 專案id, 網站id, 系統設定為 } from '../../support/given'
 
 const OWNER = 'owner@example.com'
 
@@ -134,6 +134,18 @@ describe('AI 透過 MCP 建立報價單', () => {
       items: 一項('外掛更新', 1, 2000),
     })
     應失敗(r, 'SITE_CLIENT_MISMATCH')
+  })
+
+  it('專案不屬於該客戶時失敗', async () => {
+    await 有專案({ name: '青禾改版', client: '青禾設計', category: 'other' })
+    const r = await 呼叫工具('create_quote', {
+      clientId: await 客戶id('藍海貿易'),
+      projectId: await 專案id('青禾改版'),
+      title: '改版',
+      items: 一項('外掛更新', 1, 2000),
+    })
+    應失敗(r, 'SITE_CLIENT_MISMATCH')
+    expect(await db.select().from(quotes)).toHaveLength(0)
   })
 
   it('只給方案範本時帶入範本的說明、單價與規格', async () => {

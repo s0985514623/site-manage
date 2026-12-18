@@ -7,7 +7,6 @@ import { getSettings } from '@/lib/settings'
 import { toActivity } from '../dto'
 import { idShape, likePattern, pageParams, pageShape, requireId, toPage } from '../read/common'
 import { quoteSummaries } from '../read/quote-query'
-import { ToolError } from '../result'
 import { defineTool } from '../registry'
 
 /** 線 R：跨類搜尋、參考資料、稽核紀錄 */
@@ -140,12 +139,8 @@ export const readMiscTools = [
       const conditions: SQL[] = []
       if (args.entityType) conditions.push(eq(activityLogs.entityType, args.entityType))
       if (args.entityId !== undefined) {
-        try {
-          conditions.push(eq(activityLogs.entityId, requireId(args.entityId, '對象')))
-        } catch (e) {
-          if (e instanceof ToolError) return toPage([], 0, args)
-          throw e
-        }
+        // 不合法的 id 與其他工具一致回 NOT_FOUND（registry 也會先擋）
+        conditions.push(eq(activityLogs.entityId, requireId(args.entityId, '對象')))
       }
       if (args.actor) conditions.push(eq(activityLogs.actor, args.actor))
       if (args.action) conditions.push(eq(activityLogs.action, args.action))

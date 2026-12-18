@@ -1,6 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { CallToolResult, ToolAnnotations } from '@modelcontextprotocol/sdk/types.js'
-import type { z } from 'zod'
+import { z } from 'zod'
 
 import { logActivity } from '@/lib/activity'
 import type { McpContext } from './context'
@@ -66,6 +66,47 @@ export function resultCount(data: unknown): number {
   return 1
 }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/**
+ * UUID 型的 id 參數名稱 → 錯誤訊息用的中文。新增 id 參數要加進來
+ * （「所有工具的 id 參數格式不正確時都回應 NOT_FOUND」測試會檢查名稱以 Id 結尾的參數，taxId 除外）。
+ */
+export const ID_LABEL: Record<string, string> = {
+  clientId: '客戶',
+  contactId: '聯絡人',
+  siteId: '網站',
+  projectId: '專案',
+  milestoneId: '里程碑',
+  quoteId: '報價單',
+  planId: '方案範本',
+  entityId: '對象',
+}
+
+/**
+ * 參數裡列在 ID_LABEL 的 id（含巢狀，例如 items[].planId）必須是 UUID。
+ * 不是 UUID 一律當「找不到」：所有工具回應一致，也不會讓資料庫的型別錯誤變成「系統錯誤」。
+ * null／undefined／空字串不檢查（代表沒填或清空，交給工具自己判斷）。
+ */
+export function findInvalidId(value: unknown): string | null {
+  if (Array.isArray(value)) {
+    for (const v of value) {
+      const bad = findInvalidId(v)
+      if (bad) return bad
+    }
+    return null
+  }
+  if (!value || typeof value !== 'object') return null
+  for (const [key, v] of Object.entries(value)) {
+    if (key in ID_LABEL && typeof v === 'string' && v.trim() !== '' && !UUID.test(v.trim())) return key
+    if (v && typeof v === 'object') {
+      const bad = findInvalidId(v)
+      if (bad) return bad
+    }
+  }
+  return null
+}
+
 export async function runTool(
   def: AnyToolDef,
   args: unknown,
@@ -73,6 +114,10 @@ export async function runTool(
 ): Promise<CallToolResult> {
   if (!canUse(ctx, def.access)) {
     return errorResult('這支權杖是唯讀，不能使用寫入工具（FORBIDDEN）')
+  }
+  const badId = findInvalidId(args)
+  if (badId) {
+    return errorResult(`找不到這個${ID_LABEL[badId]}（NOT_FOUND）`)
   }
   try {
     const data = await def.handler(args, ctx)
@@ -109,7 +154,8 @@ export function registerTools(server: McpServer, ctx: McpContext, tools: readonl
       def.name,
       {
         description: def.description,
-        inputSchema: def.inputSchema,
+        // strict：多傳沒有定義的參數（打錯字、或刻意不開放的 clientId 之類）直接當參數錯誤，不默默忽略
+        inputSchema: z.object(def.inputSchema).strict(),
         annotations: annotationsFor(def.access),
       },
       (args: unknown) => runTool(def, args, ctx),

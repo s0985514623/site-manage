@@ -6,7 +6,7 @@ import { activityLogs, apiTokens, settings } from '@/db/schema'
 import { generateAgentToken } from '@/server/agent/token'
 import { createApiToken, listApiTokens, revokeApiToken } from '@/server/api-tokens'
 import { handleMcpPost } from '@/server/mcp/handler'
-import { defineTool, type AnyToolDef } from '@/server/mcp/registry'
+import { defineTool, runTool, type AnyToolDef } from '@/server/mcp/registry'
 import { ToolError } from '@/server/mcp/result'
 import { createMcpServer } from '@/server/mcp/server'
 import { ALL_TOOLS } from '@/server/mcp/tools'
@@ -153,6 +153,24 @@ describe('MCP 權杖與驗證', () => {
     expect(await db.select().from(apiTokens)).toHaveLength(0)
   })
 
+  it('權杖名稱與既有權杖相同時無法產生', async () => {
+    await 管理者已產生API權杖('Orca', 'read')
+    const r = await createApiToken({ name: 'Orca', scope: 'read_write' }, OWNER)
+    expect(r).toMatchObject({ violationType: 'INVALID_ARGUMENT' })
+    expect(r.token).toBeUndefined()
+    // 前後空白去掉後也算同名
+    expect((await createApiToken({ name: ' Orca ', scope: 'read' }, OWNER)).violationType).toBe('INVALID_ARGUMENT')
+    expect(await db.select().from(apiTokens)).toHaveLength(1)
+  })
+
+  it('權杖名稱與已撤銷的權杖相同時也無法產生', async () => {
+    await 管理者已產生API權杖('Orca', 'read')
+    await revokeApiToken(await 權杖id('Orca'), OWNER)
+    const r = await createApiToken({ name: 'Orca', scope: 'read' }, OWNER)
+    expect(r.violationType).toBe('INVALID_ARGUMENT')
+    expect(await db.select().from(apiTokens)).toHaveLength(1)
+  })
+
   /* ---------------- 明文只回傳一次 ---------------- */
 
   it('產生權杖後只回傳一次明文，資料庫不保存明文', async () => {
@@ -214,6 +232,91 @@ describe('MCP 權杖與驗證', () => {
     const token = await 管理者已產生API權杖('Orca', 'read')
     const r = await 送出MCP請求({ token, method: 'GET' })
     expect(r.status).toBe(405)
+  })
+
+  /* ---------------- 413 ---------------- */
+
+  it('Content-Length 超過 256KB 時回應 413', async () => {
+    const token = await 管理者已產生API權杖('Orca', 'read')
+    const body = rpc('tools/list') + ' '.repeat(300 * 1024)
+    const r = await 送出MCP請求({ token, body })
+    expect(r.status).toBe(413)
+  })
+
+  it('未帶 Content-Length 的分段請求超過 256KB 時回應 413', async () => {
+    const token = await 管理者已產生API權杖('Orca', 'read')
+    const CHUNK = 64 * 1024
+    const TOTAL_CHUNKS = 20 // 1.25MB
+    let pulled = 0
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled += 1
+        controller.enqueue(new Uint8Array(CHUNK).fill(32))
+        if (pulled === TOTAL_CHUNKS) controller.close()
+      },
+    })
+    const request = new Request('https://site.test/api/mcp', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: stream,
+      duplex: 'half',
+    } as RequestInit)
+    expect(request.headers.get('content-length')).toBeNull()
+
+    const response = await handleMcpPost(request)
+    expect(response.status).toBe(413)
+    // 超過上限就停：256KB / 64KB = 4 塊，第 5 塊超過；不會把 20 塊讀完
+    expect(pulled).toBeLessThan(TOTAL_CHUNKS)
+    expect(pulled).toBeLessThanOrEqual(6)
+  })
+
+  it('Content-Length 謊報時以實際讀到的內容計算', async () => {
+    const token = await 管理者已產生API權杖('Orca', 'read')
+    const big = new TextEncoder().encode(' '.repeat(300 * 1024))
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(big)
+        controller.close()
+      },
+    })
+    const request = new Request('https://site.test/api/mcp', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'content-length': '100' },
+      body: stream,
+      duplex: 'half',
+    } as RequestInit)
+    expect(request.headers.get('content-length')).toBe('100')
+    expect((await handleMcpPost(request)).status).toBe(413)
+  })
+
+  /* ---------------- id 格式 ---------------- */
+
+  it('所有工具的 id 參數格式不正確時都回應 NOT_FOUND', async () => {
+    const ctx = { tokenId: 'x', tokenName: 'Orca', scope: 'read_write' as const, actor: 'mcp:Orca' }
+    const BAD = 'not-a-uuid'
+    const checked: string[] = []
+    for (const def of ALL_TOOLS) {
+      // 名稱以 Id 結尾的參數都要是 UUID 型 id（統一編號 taxId 除外）；新增的 id 參數沒加進 ID_LABEL 會在這裡失敗
+      const idKeys = Object.keys(def.inputSchema).filter((k) => k.endsWith('Id') && k !== 'taxId')
+      for (const key of idKeys) {
+        const r = await runTool(def, { [key]: BAD }, ctx)
+        expect(r.isError, `${def.name}.${key}`).toBe(true)
+        expect((r.content[0] as { text: string }).text, `${def.name}.${key}`).toMatch(/（NOT_FOUND）$/)
+        checked.push(`${def.name}.${key}`)
+      }
+    }
+    // 巢狀：報價明細的方案範本
+    const createQuote = ALL_TOOLS.find((t) => t.name === 'create_quote')!
+    const nested = await runTool(createQuote, { items: [{ planId: BAD }] }, ctx)
+    expect((nested.content[0] as { text: string }).text).toBe('找不到這個方案範本（NOT_FOUND）')
+    expect(checked.length).toBeGreaterThanOrEqual(20)
+
+    // 走完整 HTTP 也一樣（SDK 驗證參數後才到 registry）
+    const token = await 管理者已產生API權杖('Orca', 'read')
+    const http = await 呼叫工具(token, 'get_client', ALL_TOOLS, { clientId: BAD })
+    expect(工具文字(http)).toBe('找不到這個客戶（NOT_FOUND）')
+    // 不合法的 id 不寫 mcp.read（沒有真的讀資料）
+    expect((await 稽核紀錄()).filter((l) => l.action === 'mcp.read')).toEqual([])
   })
 
   /* ---------------- 工具清單依權限過濾 ---------------- */

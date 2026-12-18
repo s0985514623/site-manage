@@ -251,6 +251,22 @@ describe('AI 透過 MCP 新增專案與近況', () => {
     應失敗(await 呼叫工具('update_project', { projectId: 不存在的id, status: 'completed' }), 'NOT_FOUND')
   })
 
+  it('不可以透過 MCP 改專案所屬客戶', async () => {
+    await 有專案({ name: '青禾新官網', client: '青禾設計', category: 'new_site' })
+    const projectId = await 專案id('青禾新官網')
+    const r = await 呼叫工具('update_project', { projectId, clientId: await 客戶id('藍海貿易') })
+    expect(r.isError).toBe(true)
+    // 連同其他欄位一起傳也整筆拒絕，不會偷偷忽略 clientId 只改名稱
+    const r2 = await 呼叫工具('update_project', { projectId, name: '改名', clientId: await 客戶id('藍海貿易') })
+    expect(r2.isError).toBe(true)
+    const row = await db.query.projects.findFirst({ where: (p, { eq }) => eq(p.id, projectId) })
+    expect(row).toMatchObject({ clientId: await 客戶id('青禾設計'), name: '青禾新官網' })
+    // 工具說明裡也沒有 clientId 參數
+    const tools = (await 送出(token, 'tools/list')).result?.tools as { name: string; inputSchema: { properties: object } }[]
+    const schema = tools.find((t) => t.name === 'update_project')!.inputSchema
+    expect(Object.keys(schema.properties)).not.toContain('clientId')
+  })
+
   /* ---------------- 里程碑 ---------------- */
 
   it('在專案新增時程', async () => {
