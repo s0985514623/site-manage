@@ -41,6 +41,7 @@ import {
 import { clearInvoiceAction, recordInvoiceAction, voidInvoiceAction } from '@/server/actions/invoices'
 import { listQuoteVoids, suggestInvoiceNo } from '@/server/invoices'
 import { isQuoteDeletable } from '@/server/quotes/delete'
+import { isQuoteEditable } from '@/server/quotes/edit'
 import { quoteRecipients } from '@/server/queries'
 import { displayInvoiceNo, periodStartOf, voidDeadline } from '@/lib/invoice'
 import { displayQuoteStatus, QUOTE_DISPLAY_LABEL, QUOTE_DISPLAY_TONE } from '@/lib/quote-display'
@@ -120,6 +121,8 @@ export default async function QuoteDetailPage({
     quote.status === 'expired'
 
   const deletable = isQuoteDeletable(quote)
+  // 上傳的 PDF 報價單不能編輯（owner Q5），isQuoteEditable 已排除
+  const editable = isQuoteEditable(quote)
 
   const suggestedInvoiceNo =
     !quote.invoicedOn && (quote.paidOn || quote.status === 'sent' || quote.status === 'accepted')
@@ -217,9 +220,12 @@ export default async function QuoteDetailPage({
           </span>
         }
         action={
-          <LinkButton href={`/api/quotes/${quote.id}/pdf`} variant="secondary">
-            檢視 PDF
-          </LinkButton>
+          <div className="flex flex-wrap gap-2">
+            {editable && <LinkButton href={`/quotes/${quote.id}/edit`}>編輯</LinkButton>}
+            <LinkButton href={`/api/quotes/${quote.id}/pdf`} variant="secondary">
+              檢視 PDF
+            </LinkButton>
+          </div>
         }
       />
 
@@ -232,7 +238,7 @@ export default async function QuoteDetailPage({
 
       {!uploaded && !isClosed && Number(quote.total) === 0 && (
         <div className="rounded-xl border border-warning/30 bg-warning-bg px-5 py-4 text-sm text-warning">
-          這張報價單合計 0 元。如果是贈送項目可以照常寄出；如果是漏填單價，請刪除後重新建立。
+          這張報價單合計 0 元。如果是贈送項目可以照常寄出；如果是漏填單價，{editable ? '請按「編輯」修正。' : '請刪除後重新建立。'}
         </div>
       )}
 
